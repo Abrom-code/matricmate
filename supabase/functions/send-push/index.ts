@@ -350,35 +350,134 @@ async function sendFcmToTokens(
   return { total: tokens.length, sent, failed, errors };
 }
 
+async function sendFcmToTopic(
+  topic: string,
+  data: Record<string, string>,
+): Promise<{ ok: boolean; error?: string }> {
+  const accessToken = await getAccessToken();
+  if (!accessToken) {
+    console.warn(`sendFcmToTopic: access token unavailable for topic ${topic}`);
+    return { ok: false, error: "FCM authentication unavailable" };
+  }
+
+  try {
+    const res = await fetch(
+      `https://fcm.googleapis.com/v1/projects/${FCM_PROJECT_ID}/messages:send`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: {
+            topic,
+            data,
+            android: {
+              priority: "high",
+            },
+            apns: {
+              headers: {
+                "apns-priority": "10",
+                "apns-push-type": "background",
+              },
+              payload: {
+                aps: {
+                  "content-available": 1,
+                  sound: "default",
+                },
+              },
+            },
+          },
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const err = await res.text();
+      console.error(`sendFcmToTopic [${res.status}] error:`, err);
+      return { ok: false, error: err };
+    }
+    console.log(`sendFcmToTopic: broadcast successful for topic=${topic}`);
+    return { ok: true };
+  } catch (err: any) {
+    console.error(`sendFcmToTopic exception:`, err);
+    return { ok: false, error: String(err) };
+  }
+}
+
+async function fetchTokensWithPaging(
+  filterFn: (query: any) => any,
+): Promise<string[]> {
+  const supabase = getSupabaseClient();
+  const allTokens = new Set<string>();
+  const pageSize = 1000;
+  let page = 0;
+  let hasMore = true;
+
+  while (hasMore) {
+    let query = supabase
+      .from("users")
+      .select("fcm_token")
+      .not("fcm_token", "is", null)
+      .neq("fcm_token", "")
+      .range(page * pageSize, (page + 1) * pageSize - 1);
+
+    query = filterFn(query);
+
+    const { data: users, error } = await query;
+    if (error) {
+      console.error("fetchTokensWithPaging error:", error);
+      break;
+    }
+
+    if (!users || users.length === 0) {
+      break;
+    }
+
+    for (const u of users) {
+      const t = u.fcm_token?.trim();
+      if (t) allTokens.add(t);
+    }
+
+    if (users.length < pageSize) {
+      hasMore = false;
+    } else {
+      page++;
+    }
+  }
+
+  return Array.from(allTokens);
+}
+
 async function sendFcmToStream(
   stream: string | null,
   notification: { title: string; body: string },
   data: Record<string, string>,
 ) {
-  const supabase = getSupabaseClient();
-
-  let query = supabase
-    .from("users")
-    .select("fcm_token")
-    .not("fcm_token", "is", null);
-
-  if (stream && stream !== "both" && stream !== "common" && stream !== "all") {
-    query = query.ilike("stream", stream);
+  // Normalize stream
+  let cleanStream: "natural" | "social" | null = null;
+  if (stream) {
+    const s = stream.trim().toLowerCase();
+    if (s === "natural" || s.startsWith("nat")) cleanStream = "natural";
+    else if (s === "social" || s.startsWith("soc")) cleanStream = "social";
   }
 
-  const { data: users, error } = await query;
-  if (error) {
-    console.error("sendFcmToStream: failed to fetch tokens", error);
-    return { total: 0, sent: 0, failed: 0, errors: [`DB query error: ${error.message}`] };
-  }
+  // 1. Instant Topic Broadcast (reaches 100% of subscribed devices on Play Store)
+  const topicName = cleanStream === "natural"
+    ? "natural"
+    : (cleanStream === "social" ? "social" : "all_users");
+  await sendFcmToTopic(topicName, data);
 
-  const tokens: string[] = Array.from(
-    new Set(
-      (users ?? [])
-        .map((u: { fcm_token?: string | null }) => u.fcm_token?.trim() ?? "")
-        .filter((t) => t.length > 0)
-    )
-  );
+  // 2. Paginated Token Retrieval (no 1,000 row cap cutoff)
+  const tokens = await fetchTokensWithPaging((query) => {
+    if (cleanStream === "natural") {
+      return query.or("stream.ilike.nat%,stream.is.null,stream.eq.''");
+    } else if (cleanStream === "social") {
+      return query.ilike("stream", "soc%");
+    }
+    return query;
+  });
 
   console.log(`sendFcmToStream: stream=${stream ?? "all"} → ${tokens.length} token(s)`);
   return await sendFcmToTokens(tokens, notification, data);
@@ -389,27 +488,14 @@ async function sendFcmToStatus(
   notification: { title: string; body: string },
   data: Record<string, string>,
 ) {
-  const supabase = getSupabaseClient();
-  const { data: users, error } = await supabase
-    .from("users")
-    .select("fcm_token")
-    .not("fcm_token", "is", null)
-    .ilike("subscription_status", status);
+  const normStatus = status.trim().toLowerCase();
 
-  if (error) {
-    console.error("sendFcmToStatus: failed to fetch tokens", error);
-    return { total: 0, sent: 0, failed: 0, errors: [`DB query error: ${error.message}`] };
-  }
+  // Paginated Token Retrieval (no 1,000 row cap cutoff for 2,400+ inactive users)
+  const tokens = await fetchTokensWithPaging((query) => {
+    return query.ilike("subscription_status", normStatus);
+  });
 
-  const tokens: string[] = Array.from(
-    new Set(
-      (users ?? [])
-        .map((u: { fcm_token?: string | null }) => u.fcm_token?.trim() ?? "")
-        .filter((t) => t.length > 0)
-    )
-  );
-
-  console.log(`sendFcmToStatus: status=${status} → ${tokens.length} token(s) (found ${(users ?? []).length} users)`);
+  console.log(`sendFcmToStatus: status=${status} → ${tokens.length} token(s)`);
   return await sendFcmToTokens(tokens, notification, data);
 }
 
@@ -684,8 +770,15 @@ async function handleAnnouncement(body: AnnouncementBody) {
   if (body.user_id) targetUserId = body.user_id.trim();
 
   // Normalize stream
-  if (targetStream === "both" || targetStream === "common" || targetStream === "all") {
-    targetStream = null;
+  if (targetStream) {
+    const s = targetStream.trim().toLowerCase();
+    if (s === "both" || s === "common" || s === "all" || s === "") {
+      targetStream = null;
+    } else if (s === "natural" || s.startsWith("nat")) {
+      targetStream = "natural";
+    } else if (s === "social" || s.startsWith("soc")) {
+      targetStream = "social";
+    }
   }
 
   const supabase = getSupabaseClient();
@@ -704,8 +797,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
 
   // Ensure notification type is valid for DB check constraint
   const allowedTypes = ["announcement", "payment", "new_content", "challenge"];
-  const rawType = (body.type ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
-  const notifType = (rawType && allowedTypes.includes(rawType)) ? rawType : "announcement";
+  const notifType = (body.type && allowedTypes.includes(body.type)) ? body.type : "announcement";
 
   // Build insert payload
   const insertPayload: Record<string, unknown> = {
@@ -763,7 +855,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
   try {
     if (audienceType === "user" && token) {
       const res = await sendFcmToToken(token, { title, body: notifBody }, data);
-      fcmResult = { total: 1, sent: res.ok ? 1 : 0, failed: res.ok ? 0 : 1 };
+      fcmResult = { total: 1, sent: res.ok ? 1 : 0, failed: res.ok ? 0 : 1, error: (res as any).error, status: (res as any).status };
     } else if (audienceType === "stream" && targetStream) {
       fcmResult = await sendFcmToStream(targetStream, { title, body: notifBody }, data);
     } else if (audienceType === "status" && targetStatus) {

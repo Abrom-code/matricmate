@@ -158,91 +158,109 @@ async function getAccessToken(): Promise<string | null> {
   }
 }
 
-async function sendFcmToStream(
-  stream: string | null,
+// ── Resolve audience string to a clean stream value ───────────────────────────
+// Normalizes the challenge's `audience` column into "natural", "social", or null
+// (meaning all students). Falls back to the subject's is_natural/is_common flags
+// when the audience is ambiguous, empty, or defaulted to "both".
+
+function resolveStream(
+  audience: string | null | undefined,
+  subject: { is_natural?: boolean; is_common?: boolean } | null,
+): "natural" | "social" | null {
+  const aud = (audience ?? "").toLowerCase().trim();
+
+  // Explicit stream values stored in leaderboard_challenges.audience
+  if (aud === "natural") return "natural";
+  if (aud === "social") return "social";
+
+  // "both", "all", "common", or empty → broadcast to everyone
+  if (aud === "both" || aud === "all" || aud === "common" || aud === "") return null;
+
+  // Fuzzy match for unexpected values like "Natural Science", "natural_science"
+  if (aud.includes("nat")) return "natural";
+  if (aud.includes("soc")) return "social";
+
+  // Last resort: derive from the subject itself
+  if (subject) {
+    if (subject.is_common) return null;
+    if (subject.is_natural === true) return "natural";
+    if (subject.is_natural === false) return "social";
+  }
+
+  // Unknown → broadcast to all rather than silently dropping
+  return null;
+}
+
+// ── Map resolved stream to FCM topic name ─────────────────────────────────────
+// The Flutter client subscribes to these topics in FcmService._subscribeToStreamTopics():
+//   "natural"   — all natural-science students
+//   "social"    — all social-science students
+//   "all_users" — every student regardless of stream
+
+function streamToTopic(stream: "natural" | "social" | null): string {
+  if (stream === "natural") return "natural";
+  if (stream === "social") return "social";
+  return "all_users";
+}
+
+// ── Send a single FCM message to a topic (1 HTTP request → all subscribers) ──
+
+async function sendFcmToTopic(
+  topic: string,
   data: Record<string, string>,
-) {
+): Promise<{ ok: boolean; error?: string }> {
   try {
-    const supabase = getSupabaseClient();
-    let query = supabase
-      .from("users")
-      .select("fcm_token")
-      .not("fcm_token", "is", null)
-      .neq("fcm_token", "");
-
-    if (stream && stream !== "both" && stream !== "common" && stream !== "all") {
-      query = query.ilike("stream", stream);
-    }
-
-    const { data: users, error: userError } = await query;
-    if (userError) {
-      console.error("Scheduler FCM: failed to query users", userError);
-      return;
-    }
-
-    const tokens: string[] = Array.from(
-      new Set(
-        (users ?? [])
-          .map((u: { fcm_token?: string | null }) => u.fcm_token?.trim() ?? "")
-          .filter((t) => t.length > 0)
-      )
-    );
-
-    if (tokens.length === 0) {
-      console.log(`Scheduler FCM: no valid tokens found for stream=${stream ?? "all"}`);
-      return;
-    }
-
     const accessToken = await getAccessToken();
     if (!accessToken) {
-      console.error("Scheduler FCM: cannot send, failed to get access token");
-      return;
+      console.error("Scheduler FCM topic: cannot send, failed to get access token");
+      return { ok: false, error: "FCM access token unavailable" };
     }
 
-    console.log(`Scheduler FCM: sending to ${tokens.length} token(s), stream=${stream ?? "all"}`);
+    console.log(`Scheduler FCM topic: sending to topic="${topic}"`);
 
-    // Data-only FCM messages — Flutter app displays foreground/background banner and handles navigation
-    const batchSize = 50;
-    for (let i = 0; i < tokens.length; i += batchSize) {
-      const batch = tokens.slice(i, i + batchSize);
-      await Promise.allSettled(
-        batch.map((token) =>
-          fetch(
-            `https://fcm.googleapis.com/v1/projects/${FCM_PROJECT_ID}/messages:send`,
-            {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${accessToken}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                message: {
-                  token,
-                  data,
-                  android: {
-                    priority: "high",
-                  },
-                  apns: {
-                    headers: {
-                      "apns-priority": "10",
-                      "apns-push-type": "background",
-                    },
-                    payload: {
-                      aps: {
-                        "content-available": 1,
-                        sound: "default",
-                      },
-                    },
-                  },
-                },
-              }),
+    const res = await fetch(
+      `https://fcm.googleapis.com/v1/projects/${FCM_PROJECT_ID}/messages:send`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: {
+            topic,
+            data,
+            android: {
+              priority: "high",
             },
-          ),
-        ),
-      );
+            apns: {
+              headers: {
+                "apns-priority": "10",
+                "apns-push-type": "background",
+              },
+              payload: {
+                aps: {
+                  "content-available": 1,
+                  sound: "default",
+                },
+              },
+            },
+          },
+        }),
+      },
+    );
+
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error(`Scheduler FCM topic send failed [${res.status}]:`, errText);
+      return { ok: false, error: errText };
     }
+
+    console.log(`Scheduler FCM topic: successfully sent to topic="${topic}"`);
+    return { ok: true };
   } catch (err) {
-    console.error("Scheduler FCM broadcast error:", err);
+    console.error("Scheduler FCM topic error:", err);
+    return { ok: false, error: String(err) };
   }
 }
 
@@ -275,20 +293,26 @@ Deno.serve(async (_req: Request) => {
       console.log(`Flipped ${newlyLive.length} challenges to live`);
 
       for (const ch of newlyLive) {
+        // Query subject with is_natural and is_common for proper stream resolution
         const { data: subject } = await supabase
           .from("subjects")
-          .select("name")
+          .select("name, is_natural, is_common")
           .eq("id", ch.subject_id)
           .single();
 
         const subjName = subject?.name ?? "Subject";
         const notifTitle = "🔥 Challenge is LIVE!";
         const notifBody = `${ch.title} (${subjName}) is now open. Test your skills and compete for the leaderboard!`;
-        const targetStream = ch.audience === "both" ? null : ch.audience;
 
-        // Broadcast high-priority FCM push notification to student devices
-        await sendFcmToStream(
-          targetStream,
+        // Normalize audience with subject fallback — fixes the natural stream bug
+        const targetStream = resolveStream(ch.audience, subject);
+        const topic = streamToTopic(targetStream);
+
+        // Single FCM topic message: 1 HTTPS request delivers to ALL subscribed devices instantly
+        // The Flutter app already subscribes to "natural", "social", and "all_users" topics
+        // in FcmService._subscribeToStreamTopics() — no app update needed.
+        await sendFcmToTopic(
+          topic,
           {
             type: "challenge_live",
             challenge_id: String(ch.id),

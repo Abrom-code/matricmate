@@ -1,22 +1,44 @@
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/features/tips_and_news/models/tips_and_news_model.dart';
 import 'package:matricmate/utils/constants/app_timeouts.dart';
+import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class TipsAndNewsRepository {
-  TipsAndNewsRepository({DatabaseService? databaseService})
-      : _db = databaseService ?? DatabaseService.instance;
+  TipsAndNewsRepository({
+    DatabaseService? databaseService,
+    SupabaseClient? supabaseClient,
+  }) : _db = databaseService ?? DatabaseService.instance,
+       _supabaseClient = supabaseClient;
 
   final DatabaseService _db;
-  final SupabaseClient _sb = Supabase.instance.client;
+  final SupabaseClient? _supabaseClient;
+
+  SupabaseClient get _sb => _supabaseClient ?? Supabase.instance.client;
+
+  /// Returns true when an authenticated Supabase user session exists.
+  bool get hasAuthenticatedUser => _sb.auth.currentUser != null;
 
   /// Syncs latest tips and news from Supabase and stores in local SQLite.
   /// Not stream-based: all published tips and news are available to all students.
-  /// Falls back silently to offline SQLite cache when disconnected.
-  Future<List<TipsAndNewsModel>> syncFromRemote() async {
+  /// When [throwOnError] is true (manual refresh), surfaces connectivity,
+  /// auth, Supabase, or SQLite errors instead of silently falling back to cache.
+  Future<List<TipsAndNewsModel>> syncFromRemote({
+    bool throwOnError = false,
+  }) async {
+    if (!hasAuthenticatedUser) {
+      if (throwOnError) {
+        throw 'Please sign in to refresh tips & news.';
+      }
+      return await getLocalItems();
+    }
+
     final isConnected = await NetworkManager.instance.isConnected();
     if (!isConnected) {
+      if (throwOnError) {
+        throw 'No Internet connection!';
+      }
       return await getLocalItems();
     }
 
@@ -33,14 +55,16 @@ class TipsAndNewsRepository {
       final List<Map<String, dynamic>> rawList =
           List<Map<String, dynamic>>.from(rows);
 
-      // Save to local SQLite
       if (rawList.isNotEmpty) {
         await _db.saveTipsAndNews(rawList);
       }
 
       return await getLocalItems();
-    } catch (_) {
-      // On network failure or timeout, return local cached data seamlessly
+    } catch (e) {
+      if (throwOnError) {
+        throw AppExceptionHandler.handle(e);
+      }
+      // Background sync falls back silently to offline SQLite cache
       return await getLocalItems();
     }
   }

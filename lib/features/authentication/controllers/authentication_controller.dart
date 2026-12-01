@@ -16,6 +16,7 @@ import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
 import 'package:matricmate/features/exam/controllers/syncing_controller.dart';
 import 'package:matricmate/features/notifications/controllers/notifications_controller.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
+import 'package:matricmate/features/tips_and_news/controllers/tips_and_news_controller.dart';
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/local_storage/sync_prefs.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -230,6 +231,9 @@ class AuthenticationController extends GetxController
         NotificationsController.instance.loadNotifications(syncRemote: true),
       );
 
+      // Sync tips & news now that user is authenticated (enables Others badge immediately)
+      unawaited(TipsAndNewsController.instance.syncRemote());
+
       // Periodic session check (12h gap)
       await _periodicSessionCheck();
     } catch (e) {
@@ -337,6 +341,9 @@ class AuthenticationController extends GetxController
         Get.find<NavigationController>().selectedIdx.value = 0;
         Get.find<NavigationController>().resetNotificationPermissionFlag();
       }
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        TipsAndNewsController.instance.resetForAuthChange();
+      }
     } catch (e) {
       debugPrint('[AuthenticationController] Logout cleanup notice: $e');
     } finally {
@@ -399,6 +406,9 @@ class AuthenticationController extends GetxController
       if (Get.isRegistered<NavigationController>()) {
         Get.find<NavigationController>().selectedIdx.value = 0;
         Get.find<NavigationController>().resetNotificationPermissionFlag();
+      }
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        TipsAndNewsController.instance.resetForAuthChange();
       }
 
       AppFullScreenLoader.stopLoading();

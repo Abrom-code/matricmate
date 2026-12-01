@@ -2,11 +2,46 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:matricmate/data/repositories/tips_and_news/tips_and_news_repository.dart';
 import 'package:matricmate/features/notifications/screens/widgets/notification_body_text.dart';
 import 'package:matricmate/features/tips_and_news/controllers/tips_and_news_controller.dart';
 import 'package:matricmate/features/tips_and_news/models/tips_and_news_model.dart';
 import 'package:matricmate/features/tips_and_news/screens/tips_and_news_detail_screen.dart';
 import 'package:matricmate/features/tips_and_news/screens/widgets/tips_news_card.dart';
+
+class FakeTipsAndNewsRepository implements TipsAndNewsRepository {
+  List<TipsAndNewsModel> localItems = [];
+  List<TipsAndNewsModel> remoteItems = [];
+  bool shouldThrow = false;
+  int remoteSyncCalls = 0;
+
+  @override
+  bool get hasAuthenticatedUser => true;
+
+  @override
+  Future<List<TipsAndNewsModel>> getLocalItems({String? category}) async =>
+      localItems;
+
+  @override
+  Future<int> getUnreadCount() async =>
+      localItems.where((i) => !i.isRead).length;
+
+  @override
+  Future<List<TipsAndNewsModel>> syncFromRemote({
+    bool throwOnError = false,
+  }) async {
+    remoteSyncCalls++;
+    if (shouldThrow) {
+      if (throwOnError) throw Exception('Network error');
+      return localItems;
+    }
+    localItems = List.of(remoteItems);
+    return localItems;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class FakeTipsAndNewsController extends GetxController
     implements TipsAndNewsController {
@@ -445,6 +480,124 @@ void main() {
         expect(find.textContaining('Telegram Group'), findsOneWidget);
       },
     );
+  });
+
+  group('TipsAndNewsController Auth & Refresh Sync Tests', () {
+    test('Skips remote sync before auth and syncs immediately after login/signup', () async {
+      Get.reset();
+      var authed = false;
+      final repo = FakeTipsAndNewsRepository()
+        ..remoteItems = [
+          TipsAndNewsModel(
+            id: 107,
+            title: 'Study Tip 1',
+            content: 'Body',
+            category: 'tip',
+            createdAt: DateTime(2026, 11, 20),
+            isRead: false,
+          ),
+        ];
+
+      final ctrl = TipsAndNewsController(
+        repository: repo,
+        isAuthenticated: () => authed,
+      );
+      ctrl.onInit();
+      await Future<void>.delayed(Duration.zero);
+
+      // Must not sync while unauthenticated (avoids RLS miss + cooldown lock)
+      expect(repo.remoteSyncCalls, equals(0));
+      expect(ctrl.allItems, isEmpty);
+
+      // Simulate user finishing signup/login within 45s
+      authed = true;
+      await ctrl.syncRemote();
+
+      expect(repo.remoteSyncCalls, equals(1));
+      expect(ctrl.allItems.length, equals(1));
+      expect(ctrl.allItems.first.id, equals(107));
+      expect(ctrl.unreadCount.value, equals(1));
+
+      // Within cooldown, subsequent background call is skipped
+      await ctrl.syncRemote();
+      expect(repo.remoteSyncCalls, equals(1));
+    });
+
+    test('Failed background sync does not trigger 45s cooldown lock', () async {
+      Get.reset();
+      final repo = FakeTipsAndNewsRepository()
+        ..shouldThrow = true
+        ..remoteItems = [
+          TipsAndNewsModel(
+            id: 110,
+            title: 'Recovered Tip',
+            content: 'Body',
+            category: 'tip',
+            createdAt: DateTime(2026, 11, 30),
+          ),
+        ];
+
+      final ctrl = TipsAndNewsController(
+        repository: repo,
+        isAuthenticated: () => true,
+      );
+
+      // First background sync fails
+      await ctrl.syncRemote();
+      expect(repo.remoteSyncCalls, equals(1));
+      expect(ctrl.allItems, isEmpty);
+
+      // Retry immediately after failure succeeds (not blocked by cooldown)
+      repo.shouldThrow = false;
+      await ctrl.syncRemote();
+      expect(repo.remoteSyncCalls, equals(2));
+      expect(ctrl.allItems.length, equals(1));
+      expect(ctrl.allItems.first.id, equals(110));
+    });
+
+    test('resetForAuthChange clears items, unread count, and cooldown', () async {
+      Get.reset();
+      final repo = FakeTipsAndNewsRepository()
+        ..remoteItems = [
+          TipsAndNewsModel(
+            id: 1,
+            title: 'Tip',
+            content: 'Body',
+            category: 'tip',
+            createdAt: DateTime(2026, 11, 30),
+          ),
+        ];
+
+      final ctrl = TipsAndNewsController(
+        repository: repo,
+        isAuthenticated: () => true,
+      );
+      await ctrl.syncRemote();
+      expect(ctrl.allItems.length, equals(1));
+      expect(ctrl.unreadCount.value, equals(1));
+
+      ctrl.resetForAuthChange();
+      expect(ctrl.allItems, isEmpty);
+      expect(ctrl.unreadCount.value, equals(0));
+
+      // After reset, next sync runs immediately without waiting for cooldown
+      await ctrl.syncRemote();
+      expect(repo.remoteSyncCalls, equals(2));
+    });
+
+    test('rethrowOnError surfaces errors so refresh buttons do not show false success', () async {
+      Get.reset();
+      final repo = FakeTipsAndNewsRepository()..shouldThrow = true;
+      final ctrl = TipsAndNewsController(
+        repository: repo,
+        isAuthenticated: () => true,
+      );
+
+      await expectLater(
+        ctrl.syncRemote(rethrowOnError: true),
+        throwsException,
+      );
+    });
   });
 }
 

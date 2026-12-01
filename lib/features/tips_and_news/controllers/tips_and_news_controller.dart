@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 import 'package:matricmate/data/repositories/tips_and_news/tips_and_news_repository.dart';
 import 'package:matricmate/features/tips_and_news/models/tips_and_news_model.dart';
+import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 
 enum TipsNewsTab { all, news, tips }
@@ -8,6 +9,12 @@ enum TipsNewsTab { all, news, tips }
 enum TipsNewsSubFilter { all, saved, unread }
 
 class TipsAndNewsController extends GetxController {
+  TipsAndNewsController({
+    TipsAndNewsRepository? repository,
+    bool Function()? isAuthenticated,
+  }) : _repo = repository ?? TipsAndNewsRepository(),
+       _isAuthenticatedOverride = isAuthenticated;
+
   static TipsAndNewsController get instance {
     if (Get.isRegistered<TipsAndNewsController>()) {
       return Get.find<TipsAndNewsController>();
@@ -15,7 +22,11 @@ class TipsAndNewsController extends GetxController {
     return Get.put(TipsAndNewsController(), permanent: true);
   }
 
-  final TipsAndNewsRepository _repo = TipsAndNewsRepository();
+  final TipsAndNewsRepository _repo;
+  final bool Function()? _isAuthenticatedOverride;
+
+  bool get _hasAuthenticatedUser =>
+      _isAuthenticatedOverride?.call() ?? _repo.hasAuthenticatedUser;
 
   final RxList<TipsAndNewsModel> allItems = <TipsAndNewsModel>[].obs;
   final Rx<TipsNewsTab> selectedTab = TipsNewsTab.all.obs;
@@ -37,14 +48,28 @@ class TipsAndNewsController extends GetxController {
 
   DateTime _lastSyncAt = DateTime(2000);
   static const _syncCooldown = Duration(seconds: 45);
+  Future<void>? _inFlightSync;
 
   @override
   void onInit() {
     super.onInit();
     // 1. Instant local load
     loadLocalData();
-    // 2. Fetch remote updates in background
-    syncRemote();
+    // 2. Only fetch remote updates once authenticated (avoid unauthenticated RLS miss)
+    if (_hasAuthenticatedUser) {
+      syncRemote();
+    }
+  }
+
+  /// Clears in-memory state and sync cooldown on logout or account deletion
+  /// so the next user session always performs a fresh sync.
+  void resetForAuthChange() {
+    _lastSyncAt = DateTime(2000);
+    _inFlightSync = null;
+    allItems.clear();
+    unreadCount.value = 0;
+    selectedIds.clear();
+    isSelectionMode.value = false;
   }
 
   /// Filtered items based on selected tab, subFilter, and search query.
@@ -163,16 +188,56 @@ class TipsAndNewsController extends GetxController {
     } catch (_) {}
   }
 
-  /// Remote delta sync
+  /// Remote sync.
+  /// - Background calls skip when unauthenticated or within [_syncCooldown] of the last
+  ///   *successful* authenticated sync.
+  /// - Manual refreshes bypass cooldown and surface failures when [rethrowOnError] is true
+  ///   so UI refresh controls do not show false success messages.
   Future<void> syncRemote({
     bool isManual = false,
     bool showToast = false,
+    bool rethrowOnError = false,
   }) async {
+    if (!_hasAuthenticatedUser) {
+      if (isManual) {
+        ToastHelper.warning('Please sign in to refresh tips & news.');
+        if (rethrowOnError) {
+          throw 'Please sign in to refresh tips & news.';
+        }
+      }
+      return;
+    }
+
     final now = DateTime.now();
     if (!isManual && now.difference(_lastSyncAt) < _syncCooldown) {
       return;
     }
 
+    if (_inFlightSync != null) {
+      await _inFlightSync;
+      if (!isManual) return;
+    }
+
+    final future = _performSyncRemote(
+      isManual: isManual,
+      showToast: showToast,
+      rethrowOnError: rethrowOnError,
+    );
+    _inFlightSync = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightSync, future)) {
+        _inFlightSync = null;
+      }
+    }
+  }
+
+  Future<void> _performSyncRemote({
+    required bool isManual,
+    required bool showToast,
+    required bool rethrowOnError,
+  }) async {
     if (isManual) {
       isRefreshing.value = true;
     } else if (allItems.isEmpty) {
@@ -180,7 +245,7 @@ class TipsAndNewsController extends GetxController {
     }
 
     try {
-      final updated = await _repo.syncFromRemote();
+      final updated = await _repo.syncFromRemote(throwOnError: true);
       allItems.assignAll(updated);
       _lastSyncAt = DateTime.now();
 
@@ -190,9 +255,16 @@ class TipsAndNewsController extends GetxController {
       if (showToast) {
         ToastHelper.success('Updated tips & news');
       }
-    } catch (_) {
-      if (showToast) {
-        ToastHelper.warning('Could not refresh. Showing offline content.');
+    } catch (e) {
+      if (isManual) {
+        if (e is String) {
+          ToastHelper.warning(e);
+        } else {
+          AppExceptionHandler.handleResponse(e);
+        }
+      }
+      if (rethrowOnError) {
+        rethrow;
       }
     } finally {
       isLoading.value = false;

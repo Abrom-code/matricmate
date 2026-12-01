@@ -27,6 +27,11 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
   void initState() {
     super.initState();
     controller = TipsAndNewsController.instance;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && controller.allItems.isEmpty) {
+        controller.syncRemote();
+      }
+    });
   }
 
   void _openSearch() {
@@ -208,7 +213,10 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                             child: Obx(
                               () => ReactiveRefreshButton(
                                 isRefreshing: controller.isRefreshing.value,
-                                onRefresh: () => controller.syncRemote(isManual: true),
+                                onRefresh: () => controller.syncRemote(
+                                  isManual: true,
+                                  rethrowOnError: true,
+                                ),
                                 tooltip: 'Refresh',
                                 onSuccessMessage: 'Tips & news updated',
                                 counterClockwise: true,
@@ -223,7 +231,10 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                 ),
         body: RefreshIndicator(
           color: AppColors.primary,
-          onRefresh: () => controller.syncRemote(isManual: true),
+          onRefresh: () => controller.syncRemote(
+            isManual: true,
+            showToast: true,
+          ),
           child: Column(
             children: [
               // ── Tab Header ──────────────────────────────────────────────

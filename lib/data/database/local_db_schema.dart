@@ -296,6 +296,20 @@ class DBschema {
       );
     ''');
 
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_news_user_pins (
+        item_id INTEGER PRIMARY KEY,
+        pinned_at TEXT NOT NULL
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_news_deletions (
+        item_id INTEGER PRIMARY KEY,
+        deleted_at TEXT NOT NULL
+      );
+    ''');
+
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_tips_news_created ON tips_and_news(created_at DESC)',
     );

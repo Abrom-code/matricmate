@@ -713,6 +713,18 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
                 ),
               ],
             ],
+            if ((_isChallengeNotification || notification.type == 'payment') &&
+                _actionLinks.any((l) => l.isPremiumUpgrade)) ...[
+              for (final link
+                  in _actionLinks.where((l) => l.isPremiumUpgrade)) ...[
+                const SizedBox(height: 10),
+                _buildActionButton(
+                  link,
+                  isPrimary: false,
+                  dark: dark,
+                ),
+              ],
+            ],
 
             const SizedBox(height: 24),
           ],
@@ -726,27 +738,32 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     required bool isPrimary,
     required bool dark,
   }) {
+    final isPremium = link.isPremiumUpgrade;
     final isTelegram = link.isTelegram;
     final isPlayStore = link.isPlayStore;
     final isContact = link.isContactOrSupport;
 
-    final bgColor = isTelegram
-        ? const Color(0xFF0284C7)
-        : (isPlayStore
-            ? const Color(0xFF10B981)
-            : (isPrimary
-                ? AppColors.primary
-                : (dark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9))));
-    final fgColor = (isTelegram || isPlayStore || isPrimary)
+    final bgColor = isPremium
+        ? const Color(0xFFD97706)
+        : (isTelegram
+            ? const Color(0xFF0284C7)
+            : (isPlayStore
+                ? const Color(0xFF10B981)
+                : (isPrimary
+                    ? AppColors.primary
+                    : (dark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)))));
+    final fgColor = (isPremium || isTelegram || isPlayStore || isPrimary)
         ? Colors.white
         : (dark ? const Color(0xFFE2E8F0) : AppColors.primary);
-    final borderColor = isTelegram
-        ? const Color(0xFF0284C7)
-        : (isPlayStore
-            ? const Color(0xFF10B981)
-            : (isPrimary
-                ? AppColors.primary
-                : (dark ? AppColors.darkBorder : const Color(0xFFCBD5E1))));
+    final borderColor = isPremium
+        ? const Color(0xFFD97706)
+        : (isTelegram
+            ? const Color(0xFF0284C7)
+            : (isPlayStore
+                ? const Color(0xFF10B981)
+                : (isPrimary
+                    ? AppColors.primary
+                    : (dark ? AppColors.darkBorder : const Color(0xFFCBD5E1)))));
 
     return SizedBox(
       width: double.infinity,
@@ -768,7 +785,9 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            if (isTelegram)
+            if (isPremium)
+              const Icon(Icons.workspace_premium_rounded, size: 20)
+            else if (isTelegram)
               Transform.rotate(
                 angle: -25 * (3.141592653589793 / 180),
                 child: const Icon(Icons.send_rounded, size: 20),

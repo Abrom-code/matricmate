@@ -1,5 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:matricmate/features/notifications/services/notification_link_parser.dart';
+import 'package:matricmate/routes/app_routes.dart';
 
 void main() {
   group('NotificationLinkParser', () {
@@ -249,6 +252,60 @@ void main() {
         },
       );
       expect(payloadLink?.actionButtonLabel, 'Start Bot');
+    });
+
+    test('parses Activate Premium links and route aliases cleanly', () {
+      const bbcode =
+          'Unlock all exams: [a href="/premium"]Activate Premium[/a]';
+      final link = NotificationLinkParser.extractPrimaryLink(bbcode);
+      expect(link, isNotNull);
+      expect(link?.url, '/premium');
+      expect(link?.isPremiumUpgrade, isTrue);
+      expect(link?.actionButtonLabel, 'Activate Premium');
+
+      final bare = NotificationLinkParser.extractPrimaryLink('[a]/premium[/a]');
+      expect(bare?.isPremiumUpgrade, isTrue);
+      expect(bare?.actionButtonLabel, 'Activate Premium');
+
+      final pricing = NotificationLinkParser.extractPrimaryLink(
+        '[a href="pricing"][/a]',
+      );
+      expect(pricing?.isPremiumUpgrade, isTrue);
+      expect(pricing?.actionButtonLabel, 'Activate Premium');
+
+      final custom = NotificationLinkParser.extractPrimaryLink(
+        '[a href="matricet://premium"]Buy Now[/a]',
+      );
+      expect(custom?.isPremiumUpgrade, isTrue);
+      expect(custom?.actionButtonLabel, 'Buy Now');
+    });
+
+    testWidgets('launchLink navigates to Buy Premium screen on /premium link',
+        (tester) async {
+      Get.reset();
+      addTearDown(Get.reset);
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/',
+          getPages: [
+            GetPage(
+              name: '/',
+              page: () => const Scaffold(body: Text('Notification Panel')),
+            ),
+            GetPage(
+              name: Routes.premium,
+              page: () => const Scaffold(body: Text('Buy Premium Screen')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await NotificationLinkParser.launchLink('/premium');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Buy Premium Screen'), findsOneWidget);
     });
   });
 }

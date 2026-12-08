@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/features/personalization/utils/profile_actions_helper.dart';
+import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -46,15 +47,39 @@ class NotificationLink {
         lower.contains('help');
   }
 
+  /// Whether this link navigates to the in-app Buy Premium screen.
+  bool get isPremiumUpgrade {
+    final lower = url.trim().toLowerCase();
+    return lower == '/premium' ||
+        lower == 'premium' ||
+        lower == 'pricing' ||
+        lower == '/pricing' ||
+        lower == 'matricet://premium' ||
+        lower == 'matricet://pricing';
+  }
+
   /// Context-aware label for prominent action buttons.
   String get actionButtonLabel {
     final cleanText = text.trim();
+    final lowerText = cleanText.toLowerCase();
+    if (isPremiumUpgrade &&
+        (cleanText.isEmpty ||
+            lowerText == 'open link' ||
+            cleanText.startsWith('/') ||
+            lowerText == 'pricing' ||
+            lowerText == 'premium' ||
+            lowerText.startsWith('matricet://'))) {
+      return 'Activate Premium';
+    }
     if (cleanText.isNotEmpty &&
         cleanText.length <= 40 &&
         !cleanText.startsWith('http://') &&
         !cleanText.startsWith('https://') &&
-        cleanText.toLowerCase() != 'open link') {
+        lowerText != 'open link') {
       return cleanText;
+    }
+    if (isPremiumUpgrade) {
+      return 'Activate Premium';
     }
     if (isPlayStore) {
       return 'Update App';
@@ -133,7 +158,7 @@ class NotificationLinkParser {
 
   // Markdown [text](url)
   static final RegExp _markdownLinkRegex = RegExp(
-    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|mailto:|tel:)[^\)\s]+)\)',
+    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|matricet://|/premium|/pricing|pricing|premium|mailto:|tel:)[^\)\s]*)\)',
     caseSensitive: false,
   );
 
@@ -558,16 +583,20 @@ class NotificationLinkParser {
     return NotificationLink(text: trimmedInner, url: trimmedInner);
   }
 
-  /// Checks if string has URL characteristics.
+  /// Checks if string has URL or known in-app link characteristics.
   static bool _isLikelyUrl(String s) {
     final clean = s.trim().toLowerCase();
     if (clean.startsWith('http://') ||
         clean.startsWith('https://') ||
         clean.startsWith('t.me/') ||
         clean.startsWith('tg://') ||
+        clean.startsWith('matricet://') ||
         clean.startsWith('www.') ||
         clean.startsWith('mailto:') ||
-        clean.startsWith('tel:')) {
+        clean.startsWith('tel:') ||
+        (clean.startsWith('/') && !clean.startsWith('//')) ||
+        clean == 'pricing' ||
+        clean == 'premium') {
       return true;
     }
     // Match common domain patterns e.g. matricmate.com or example.org/test
@@ -581,7 +610,13 @@ class NotificationLinkParser {
     final clean = rawUrl.trim();
     if (clean.isEmpty) return;
 
-    // 1. Telegram links or handles: native app first, web browser fallback
+    // 1. In-app Buy Premium links ('/premium', 'pricing', 'matricet://premium', etc.)
+    if (NotificationLink(text: '', url: clean).isPremiumUpgrade) {
+      Get.toNamed(Routes.premium);
+      return;
+    }
+
+    // 2. Telegram links or handles: native app first, web browser fallback
     final lower = clean.toLowerCase();
     final isTelegram = lower.startsWith('tg://') ||
         lower.startsWith('t.me/') ||

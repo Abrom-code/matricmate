@@ -24,7 +24,7 @@ class DatabaseService extends GetxController {
 
     return await openDatabase(
       databasePath,
-      version: 23,
+      version: 24,
       onCreate: (db, version) async {
         await DBschema.create(db);
       },
@@ -336,8 +336,20 @@ class DatabaseService extends GetxController {
             );
           } catch (_) {}
         }
+        if (oldVersion < 24) {
+          try {
+            await db.execute(
+              'ALTER TABLE notifications ADD COLUMN target_status TEXT',
+            );
+          } catch (_) {}
+        }
       },
       onOpen: (db) async {
+        try {
+          await db.execute(
+            'ALTER TABLE notifications ADD COLUMN target_status TEXT',
+          );
+        } catch (_) {}
         try {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS local_challenge_sets (

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/features/notifications/models/notification_model.dart';
@@ -17,12 +19,84 @@ class NotificationRepository {
 
   String? get _currentUid => _supabase.auth.currentUser?.id;
 
-  /// Syncs notifications from Supabase to local SQLite, filtering by stream and signup date.
+  /// Normalizes a student's effective subscription status ('active' | 'pending' | 'inactive').
+  /// Expired 'active' accounts are treated as 'inactive'.
+  static String effectiveUserStatus({
+    required String rawStatus,
+    bool isExpired = false,
+  }) {
+    final norm = rawStatus.trim().toLowerCase();
+    if (norm == 'active' && !isExpired) return 'active';
+    if (norm == 'pending') return 'pending';
+    return 'inactive';
+  }
+
+  /// Extracts a normalized `target_status` ('inactive' | 'pending' | 'active')
+  /// from either the top-level column or the JSON `payload` map/string.
+  static String? extractTargetStatus(Map<String, dynamic> row) {
+    String? raw = row['target_status']?.toString();
+    if (raw == null || raw.trim().isEmpty) {
+      final rawPayload = row['payload'];
+      Map<String, dynamic>? payloadMap;
+      if (rawPayload is Map) {
+        payloadMap = Map<String, dynamic>.from(rawPayload);
+      } else if (rawPayload is String && rawPayload.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawPayload);
+          if (decoded is Map) {
+            payloadMap = Map<String, dynamic>.from(decoded);
+          }
+        } catch (_) {}
+      }
+      raw = payloadMap?['target_status']?.toString();
+    }
+    final clean = raw?.trim().toLowerCase() ?? '';
+    if (clean.isEmpty || clean == 'all' || clean == 'both') return null;
+    return clean;
+  }
+
+  /// Returns true when a remote/push notification applies to [userId],
+  /// [userStream], and [effectiveStatus].
+  static bool matchesAudience({
+    required Map<String, dynamic> row,
+    required String userId,
+    required String userStream,
+    required String effectiveStatus,
+  }) {
+    final rowUserId = row['user_id']?.toString().trim() ?? '';
+    if (rowUserId.isNotEmpty) {
+      return rowUserId == userId;
+    }
+
+    final ts = row['target_stream']?.toString().trim().toLowerCase() ?? '';
+    if (ts.isNotEmpty && ts != 'all' && ts != 'both' && ts != 'common') {
+      final us = userStream.trim().toLowerCase();
+      if (us.isEmpty || ts != us) return false;
+    }
+
+    final targetStatus = extractTargetStatus(row);
+    if (targetStatus != null) {
+      final eff = effectiveStatus.trim().toLowerCase();
+      if (eff.isEmpty || targetStatus != eff) return false;
+    }
+
+    return true;
+  }
+
+  /// Syncs notifications from Supabase to local SQLite, filtering by stream,
+  /// subscription status, and signup date.
   Future<void> syncFromRemote(
     String userId,
     String userStream, {
+    String userStatus = 'inactive',
+    bool isExpired = false,
     DateTime? signupAt,
   }) async {
+    final effStatus = effectiveUserStatus(
+      rawStatus: userStatus,
+      isExpired: isExpired,
+    );
+
     final isOnline = await NetworkManager.instance.isConnected();
     if (!isOnline) {
       debugPrint('[Notifications] Device offline — skipping remote sync');
@@ -31,7 +105,7 @@ class NotificationRepository {
 
     try {
       debugPrint(
-        '[Notifications] syncFromRemote userId=$userId stream=$userStream signupAt=$signupAt',
+        '[Notifications] syncFromRemote userId=$userId stream=$userStream status=$effStatus signupAt=$signupAt',
       );
 
       // Delta sync: If we already have notifications locally, only fetch notifications created
@@ -106,12 +180,14 @@ class NotificationRepository {
         ];
       }
 
-      // Filter broadcasts: keep global or stream-matching (case-insensitive)
+      // Filter broadcasts: keep personal rows, stream-matching, and status-matching rows
       final broadcastRows = rawRows.where((r) {
-        final ts = r['target_stream']?.toString() ?? '';
-        if (ts.isEmpty) return true;
-        return userStream.isNotEmpty &&
-            ts.toLowerCase() == userStream.toLowerCase();
+        return matchesAudience(
+          row: r,
+          userId: userId,
+          userStream: userStream,
+          effectiveStatus: effStatus,
+        );
       }).toList();
 
       // Merge + deduplicate by id, sort newest first
@@ -172,6 +248,15 @@ class NotificationRepository {
                 : int.tryParse(r['id'].toString()) ?? -1),
       }..remove(-1);
 
+      // Clean up any stale status-targeted notifications when user's status changes
+      // (e.g. inactive user upgrades to active -> remove inactive-only promos)
+      await db.delete(
+        'notifications',
+        where:
+            'target_status IS NOT NULL AND trim(target_status) != \'\' AND lower(target_status) != ?',
+        whereArgs: [effStatus],
+      );
+
       // Upsert into local SQLite — preserve local is_read status; skip dismissed rows entirely.
       int skipped = 0;
       final batch = db.batch();
@@ -206,7 +291,11 @@ class NotificationRepository {
     }
   }
 
-  Future<List<AppNotification>> getLocal(String userId, {int limit = 100}) async {
+  Future<List<AppNotification>> getLocal(
+    String userId, {
+    String? effectiveStatus,
+    int limit = 100,
+  }) async {
     final db = await _db.database;
     final rows = await db.query(
       'notifications',
@@ -215,7 +304,14 @@ class NotificationRepository {
       orderBy: 'created_at DESC',
       limit: limit,
     );
-    return rows.map((r) => AppNotification.fromMap(r)).toList();
+    final parsed = rows.map((r) => AppNotification.fromMap(r)).toList();
+    if (effectiveStatus == null || effectiveStatus.trim().isEmpty) {
+      return parsed;
+    }
+    final eff = effectiveStatus.trim().toLowerCase();
+    return parsed
+        .where((n) => n.targetStatus == null || n.targetStatus == eff)
+        .toList();
   }
 
   Future<int> getUnreadCount(String userId) async {

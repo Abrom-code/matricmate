@@ -402,6 +402,25 @@ class FcmService {
       return;
     }
 
+    final currentUser = UserController.instance.user.value;
+    final rawTargetStatus =
+        message.data['target_status']?.toString().trim().toLowerCase() ?? '';
+    if (rawTargetStatus.isNotEmpty &&
+        rawTargetStatus != 'all' &&
+        rawTargetStatus != 'both' &&
+        currentUser.id.isNotEmpty) {
+      final effStatus = NotificationRepository.effectiveUserStatus(
+        rawStatus: currentUser.status,
+        isExpired: currentUser.isExpired,
+      );
+      if (effStatus != rawTargetStatus) {
+        debugPrint(
+          '[FcmService] Suppressing status-targeted push ($rawTargetStatus) for $effStatus user',
+        );
+        return;
+      }
+    }
+
     if (!_shouldShowBanner(dedupKey)) {
       debugPrint('[FcmService] Suppressing duplicate foreground banner: key=$dedupKey');
       return;
@@ -464,6 +483,7 @@ class FcmService {
           'type': type.isNotEmpty ? type : 'announcement',
           'payload': message.data,
           'target_stream': message.data['target_stream']?.toString(),
+          'target_status': message.data['target_status']?.toString(),
           'is_read': false,
           'created_at': DateTime.now().toIso8601String(),
         });

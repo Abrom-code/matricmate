@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/data/database/database_service.dart';
+import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
@@ -217,24 +218,21 @@ class RealtimeService {
       final record = payload.newRecord;
       if (record.isEmpty) return;
 
-      // Accept personal or broadcast notifications (user_id is null)
-      final rowUserId = record['user_id']?.toString();
-      final userStream = UserController.instance.user.value.stream;
-      final targetStream = record['target_stream']?.toString();
+      // Accept personal or matching stream & status broadcast notifications
+      final currentUser = UserController.instance.user.value;
+      final effStatus = NotificationRepository.effectiveUserStatus(
+        rawStatus: currentUser.status,
+        isExpired: currentUser.isExpired,
+      );
 
-      // Normalise both sides to lowercase for case-insensitive match
-      final normUserStream = userStream.toLowerCase();
-      final normTargetStream = targetStream?.toLowerCase();
+      final matches = NotificationRepository.matchesAudience(
+        row: record,
+        userId: userId,
+        userStream: currentUser.stream,
+        effectiveStatus: effStatus,
+      );
 
-      final isPersonal = rowUserId == userId;
-      final isGlobalBroadcast = rowUserId == null && targetStream == null;
-      final isStreamBroadcast =
-          rowUserId == null &&
-          normTargetStream != null &&
-          normUserStream.isNotEmpty &&
-          normTargetStream == normUserStream;
-
-      if (!isPersonal && !isGlobalBroadcast && !isStreamBroadcast) return;
+      if (!matches) return;
 
       // Store with this user's id so local queries work correctly.
       final n = AppNotification.fromMap({...record, 'user_id': userId});
@@ -295,8 +293,19 @@ class RealtimeService {
       final record = payload.newRecord;
       if (record.isEmpty) return;
 
-      final rowUserId = record['user_id']?.toString();
-      if (rowUserId != null && rowUserId != userId) return;
+      final currentUser = UserController.instance.user.value;
+      final effStatus = NotificationRepository.effectiveUserStatus(
+        rawStatus: currentUser.status,
+        isExpired: currentUser.isExpired,
+      );
+      if (!NotificationRepository.matchesAudience(
+        row: record,
+        userId: userId,
+        userStream: currentUser.stream,
+        effectiveStatus: effStatus,
+      )) {
+        return;
+      }
 
       final n = AppNotification.fromMap({...record, 'user_id': userId});
       final db = await DatabaseService.instance.database;

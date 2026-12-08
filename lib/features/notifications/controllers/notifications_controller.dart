@@ -104,6 +104,13 @@ class NotificationsController extends GetxController
 
   String get _userId => UserController.instance.user.value.id;
   String get _userStream => UserController.instance.user.value.stream;
+  String get _effectiveUserStatus {
+    final u = UserController.instance.user.value;
+    return NotificationRepository.effectiveUserStatus(
+      rawStatus: u.status,
+      isExpired: u.isExpired,
+    );
+  }
 
   @override
   void onInit() {
@@ -118,13 +125,21 @@ class NotificationsController extends GetxController
 
     String lastUserId = UserController.instance.user.value.id;
     String lastUserStream = UserController.instance.user.value.stream;
+    String lastUserStatus = _effectiveUserStatus;
 
-    // Load local notifications and sync remote only when user ID or stream actually changes
+    // Load local notifications and sync remote when user ID, stream, or status changes
     ever(UserController.instance.user, (u) {
+      final nextStatus = NotificationRepository.effectiveUserStatus(
+        rawStatus: u.status,
+        isExpired: u.isExpired,
+      );
       if (u.id.isNotEmpty &&
-          (u.id != lastUserId || u.stream != lastUserStream)) {
+          (u.id != lastUserId ||
+              u.stream != lastUserStream ||
+              nextStatus != lastUserStatus)) {
         lastUserId = u.id;
         lastUserStream = u.stream;
+        lastUserStatus = nextStatus;
         loadNotifications(syncRemote: true);
       }
     });
@@ -214,8 +229,14 @@ class NotificationsController extends GetxController
       if (syncRemote && !_isSyncing) {
         _isSyncing = true;
         try {
-          final signupAt = UserController.instance.user.value.createdAt;
-          await _repo.syncFromRemote(_userId, _userStream, signupAt: signupAt);
+          final currentUser = UserController.instance.user.value;
+          await _repo.syncFromRemote(
+            _userId,
+            _userStream,
+            userStatus: currentUser.status,
+            isExpired: currentUser.isExpired,
+            signupAt: currentUser.createdAt,
+          );
         } catch (e) {
           debugPrint('[Notifications] syncFromRemote failed: $e');
         } finally {
@@ -226,7 +247,10 @@ class NotificationsController extends GetxController
       // Check if deleteAll() or another action invalidated this load
       if (epoch != _syncEpoch) return;
 
-      final localList = await _repo.getLocal(_userId);
+      final localList = await _repo.getLocal(
+        _userId,
+        effectiveStatus: _effectiveUserStatus,
+      );
       if (epoch != _syncEpoch) return;
 
       notifications.assignAll(localList);
@@ -473,12 +497,15 @@ class NotificationsController extends GetxController
       // 3. Broadcast rows
       final broadcast = await client
           .from('notifications')
-          .select('id, title, type, target_stream')
+          .select('id, title, type, target_stream, target_status')
           .isFilter('user_id', null);
       debugPrint('Broadcast rows (user_id IS NULL): ${broadcast.length}');
 
       // 4. Local SQLite count
-      final local = await _repo.getLocal(_userId);
+      final local = await _repo.getLocal(
+        _userId,
+        effectiveStatus: _effectiveUserStatus,
+      );
       debugPrint('Local SQLite rows for this user: ${local.length}');
     } catch (e, st) {
       debugPrint('ERROR during diagnose: $e\n$st');

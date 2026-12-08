@@ -148,6 +148,7 @@ class DBschema {
         type TEXT NOT NULL DEFAULT 'announcement',
         payload TEXT,
         target_stream TEXT,
+        target_status TEXT,
         is_read INTEGER DEFAULT 0,
         created_at TEXT NOT NULL
       );

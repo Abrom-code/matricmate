@@ -12,6 +12,8 @@ class AppNotification {
   final Map<String, dynamic> payload;
   final String?
   targetStream; // null = global broadcast; 'natural'/'social' = stream-targeted
+  final String?
+  targetStatus; // null = all statuses; 'inactive'/'pending'/'active' = status-targeted
   final bool isRead;
   final bool isArchived;
   final DateTime createdAt;
@@ -24,6 +26,7 @@ class AppNotification {
     required this.type,
     required this.payload,
     this.targetStream,
+    this.targetStatus,
     required this.isRead,
     this.isArchived = false,
     required this.createdAt,
@@ -75,6 +78,19 @@ class AppNotification {
       resolvedType = 'announcement';
     }
 
+    final rawTargetStatus =
+        (map['target_status'] ?? parsedPayload['target_status'])
+            ?.toString()
+            .trim()
+            .toLowerCase() ??
+        '';
+    final resolvedTargetStatus =
+        (rawTargetStatus.isEmpty ||
+            rawTargetStatus == 'all' ||
+            rawTargetStatus == 'both')
+        ? null
+        : rawTargetStatus;
+
     return AppNotification(
       id: _parseInt(map['id']),
       userId: map['user_id']?.toString() ?? '',
@@ -83,6 +99,7 @@ class AppNotification {
       type: resolvedType,
       payload: parsedPayload,
       targetStream: map['target_stream']?.toString(),
+      targetStatus: resolvedTargetStatus,
       isRead: map['is_read'] == true || map['is_read'] == 1,
       createdAt: map['created_at'] is String
           ? DateTime.tryParse(map['created_at'] as String) ?? DateTime.now()
@@ -99,6 +116,7 @@ class AppNotification {
       'type': type,
       'payload': jsonEncode(payload),
       'target_stream': targetStream,
+      'target_status': targetStatus,
       'is_read': isRead ? 1 : 0,
       'created_at': createdAt.toIso8601String(),
     };
@@ -113,6 +131,7 @@ class AppNotification {
       type: type,
       payload: payload,
       targetStream: targetStream,
+      targetStatus: targetStatus,
       isRead: isRead ?? this.isRead,
       createdAt: createdAt,
     );

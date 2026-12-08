@@ -455,7 +455,6 @@ async function sendFcmToStream(
   notification: { title: string; body: string },
   data: Record<string, string>,
 ) {
-  // Normalize stream
   let cleanStream: "natural" | "social" | null = null;
   if (stream) {
     const s = stream.trim().toLowerCase();
@@ -463,13 +462,13 @@ async function sendFcmToStream(
     else if (s === "social" || s.startsWith("soc")) cleanStream = "social";
   }
 
-  // 1. Instant Topic Broadcast (reaches 100% of subscribed devices on Play Store)
+  // 1. Instant Topic Broadcast
   const topicName = cleanStream === "natural"
     ? "natural"
     : (cleanStream === "social" ? "social" : "all_users");
   await sendFcmToTopic(topicName, data);
 
-  // 2. Paginated Token Retrieval (no 1,000 row cap cutoff)
+  // 2. Paginated Token Retrieval (bypasses PostgREST 1,000 row limit)
   const tokens = await fetchTokensWithPaging((query) => {
     if (cleanStream === "natural") {
       return query.or("stream.ilike.nat%,stream.is.null,stream.eq.''");
@@ -489,13 +488,24 @@ async function sendFcmToStatus(
   data: Record<string, string>,
 ) {
   const normStatus = status.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
 
-  // Paginated Token Retrieval (no 1,000 row cap cutoff for 2,400+ inactive users)
+  // Paginated Token Retrieval (no 1,000 row cap cutoff)
   const tokens = await fetchTokensWithPaging((query) => {
+    if (normStatus === "active") {
+      return query
+        .ilike("subscription_status", "active")
+        .or(`subscription_expires_at.is.null,subscription_expires_at.gt.${nowIso}`);
+    }
+    if (normStatus === "inactive") {
+      return query.or(
+        `subscription_status.ilike.inactive,subscription_status.is.null,and(subscription_status.ilike.active,subscription_expires_at.lte.${nowIso})`,
+      );
+    }
     return query.ilike("subscription_status", normStatus);
   });
 
-  console.log(`sendFcmToStatus: status=${status} → ${tokens.length} token(s)`);
+  console.log(`sendFcmToStatus: status=${normStatus} → ${tokens.length} token(s)`);
   return await sendFcmToTokens(tokens, notification, data);
 }
 
@@ -609,7 +619,7 @@ async function handleNewTest(body: NewTestBody) {
       type: "new_content",
       title,
       body: notifBody,
-      notification_id: String(inserted?.id ?? ""),
+      ...(inserted?.id != null ? { notification_id: String(inserted.id) } : {}),
       ...payload,
     },
   );
@@ -623,7 +633,7 @@ function buildPaymentNotificationCopy(status: string): { title: string; notifBod
     case "approved":
       return {
         title: "Payment Approved! 🎉",
-        notifBody: "Your premium access is now active. Enjoy full access to all tests!",
+        notifBody: "Premium activated please refresh the app",
       };
     case "pending":
       return {
@@ -660,6 +670,11 @@ interface PaymentStatusBody {
 async function handlePaymentStatus(body: PaymentStatusBody) {
   if (!body.user_id || !body.status) {
     return { ok: false, error: "missing user_id or status" };
+  }
+
+  // Do not send push notification when payment is rejected
+  if (body.status.toLowerCase() === "rejected") {
+    return { ok: true, skipped: true, reason: "Payment rejection notifications disabled" };
   }
 
   const supabase = getSupabaseClient();
@@ -726,6 +741,8 @@ interface AnnouncementBody {
   user_id?: string | null;
   payload?: Record<string, unknown> | null;
   created_by?: string | null;
+  skip_db?: boolean;
+  save_to_db?: boolean;
 }
 
 async function handleAnnouncement(body: AnnouncementBody) {
@@ -769,7 +786,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
   if (body.target_status) targetStatus = body.target_status.trim().toLowerCase();
   if (body.user_id) targetUserId = body.user_id.trim();
 
-  // Normalize stream
+  // Normalize stream & status
   if (targetStream) {
     const s = targetStream.trim().toLowerCase();
     if (s === "both" || s === "common" || s === "all" || s === "") {
@@ -779,6 +796,17 @@ async function handleAnnouncement(body: AnnouncementBody) {
     } else if (s === "social" || s.startsWith("soc")) {
       targetStream = "social";
     }
+  }
+  if (targetStatus) {
+    const st = targetStatus.trim().toLowerCase();
+    targetStatus = (st === "all" || st === "both" || st === "") ? null : st;
+  }
+
+  if (audienceType === "status" && !targetStatus) {
+    return { ok: false, error: "missing target_status for status audience" };
+  }
+  if (audienceType === "user" && !targetUserId) {
+    return { ok: false, error: "missing user_id for user audience" };
   }
 
   const supabase = getSupabaseClient();
@@ -797,59 +825,128 @@ async function handleAnnouncement(body: AnnouncementBody) {
 
   // Ensure notification type is valid for DB check constraint
   const allowedTypes = ["announcement", "payment", "new_content", "challenge"];
-  const notifType = (body.type && allowedTypes.includes(body.type)) ? body.type : "announcement";
+  const rawType = (body.type ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const notifType = (rawType && allowedTypes.includes(rawType)) ? rawType : "announcement";
 
-  // Build insert payload
-  const insertPayload: Record<string, unknown> = {
-    user_id: rowUserId,
-    title,
-    body: notifBody,
-    type: notifType,
-    target_stream: targetStream,
-    payload: body.payload ?? {},
-    is_read: false,
+  const effectivePayload: Record<string, unknown> = {
+    ...(body.payload && typeof body.payload === "object" ? body.payload : {}),
+    ...(targetStatus ? { target_status: targetStatus } : {}),
   };
 
-  if (body.created_by != null && body.created_by.trim().length > 0) {
-    insertPayload.created_by = body.created_by.trim();
-  }
+  const payloadType = String(effectivePayload.type || "").toLowerCase();
 
-  // Save in notifications table with fallback if created_by FK fails
-  let { data: inserted, error: insertError } = await supabase
-    .from("notifications")
-    .insert(insertPayload)
-    .select("id")
-    .single();
+  // Challenge notifications must not be stored on Supabase — push FCM only
+  const isChallenge =
+    notifType === "challenge" ||
+    rawType === "challenge" ||
+    rawType === "challenge_round" ||
+    payloadType === "challenge" ||
+    payloadType === "challenge_round" ||
+    payloadType === "challenge_live" ||
+    payloadType === "challenge_closed";
 
-  if (insertError && insertPayload.created_by) {
-    console.warn("Insert failed with created_by, retrying without created_by:", insertError);
-    delete insertPayload.created_by;
-    const retry = await supabase
+  const shouldSkipDb =
+    body.skip_db === true ||
+    body.save_to_db === false ||
+    isChallenge;
+
+  let insertedId: number | string | null = null;
+  let dbSkipped = shouldSkipDb;
+  let dbSkipReason: string | null = shouldSkipDb
+    ? (isChallenge ? "challenge_fcm_only" : "skip_db_requested")
+    : null;
+
+  if (!shouldSkipDb) {
+    // Build insert payload
+    const insertPayload: Record<string, unknown> = {
+      user_id: rowUserId,
+      title,
+      body: notifBody,
+      type: notifType,
+      target_stream: targetStream,
+      ...(targetStatus ? { target_status: targetStatus } : {}),
+      payload: effectivePayload,
+      is_read: false,
+    };
+
+    if (body.created_by != null && body.created_by.trim().length > 0) {
+      insertPayload.created_by = body.created_by.trim();
+    }
+
+    // Save in notifications table with fallback if created_by FK fails
+    let { data: inserted, error: insertError } = await supabase
       .from("notifications")
       .insert(insertPayload)
       .select("id")
       .single();
-    inserted = retry.data;
-    insertError = retry.error;
-  }
 
-  if (insertError) {
-    console.error("handleAnnouncement: insert failed", insertError);
-    return { ok: false, error: insertError.message };
+    if (insertError && insertPayload.created_by) {
+      console.warn("Insert failed with created_by, retrying without created_by:", insertError);
+      delete insertPayload.created_by;
+      const retry = await supabase
+        .from("notifications")
+        .insert(insertPayload)
+        .select("id")
+        .single();
+      inserted = retry.data;
+      insertError = retry.error;
+    }
+
+    if (insertError) {
+      const errMsg = insertError.message ?? "";
+      const missingTargetStatusCol =
+        targetStatus != null &&
+        errMsg.toLowerCase().includes("target_status");
+
+      if (missingTargetStatusCol) {
+        // Security guard: never insert a status-targeted notification as an
+        // unprotected user_id=NULL broadcast when DB lacks target_status + RLS.
+        console.warn(
+          "handleAnnouncement: target_status column not found in public.notifications — skipping DB insert to prevent active users from accessing status-targeted broadcast. Deliver via FCM only until migration 0027_notifications_target_status.sql is run.",
+        );
+        dbSkipped = true;
+        dbSkipReason = "target_status column not yet migrated on public.notifications";
+      } else {
+        console.error("handleAnnouncement: insert failed", insertError);
+        return { ok: false, error: insertError.message };
+      }
+    } else {
+      insertedId = inserted?.id ?? null;
+    }
+  } else {
+    console.log(`handleAnnouncement: skipping Supabase notifications DB insert (isChallenge=${isChallenge}, skip_db=${body.skip_db})`);
   }
 
   // Build clean string-only FCM data payload
   // IMPORTANT: title and body MUST be in the data payload because the student
   // app's background handler reads from message.data['title'] / message.data['body']
   // (the notification field is not accessible in the background isolate on Android).
-  const customData = sanitizeFcmData(body.payload);
+  const customData = sanitizeFcmData(effectivePayload);
   const data: Record<string, string> = {
     type: notifType,
-    notification_id: String(inserted?.id ?? ""),
+    ...(insertedId ? { notification_id: String(insertedId) } : {}),
+    ...(targetStatus ? { target_status: targetStatus } : {}),
     title,
     body: notifBody,
     ...customData,
   };
+
+  // Defer FCM push if notification is scheduled for a future timestamp
+  const scheduledAtRaw = (body as any).scheduled_at || (body.payload as any)?.scheduled_at;
+  const isFutureScheduled = scheduledAtRaw
+    ? (!isNaN(Date.parse(scheduledAtRaw)) && new Date(scheduledAtRaw).getTime() > Date.now())
+    : false;
+
+  if (isFutureScheduled) {
+    console.log(`handleAnnouncement: Notification scheduled for future (${scheduledAtRaw}), deferred FCM push.`);
+    return {
+      ok: true,
+      notification_id: insertedId,
+      scheduled: true,
+      scheduled_at: scheduledAtRaw,
+      ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
+    };
+  }
 
   let fcmResult: Record<string, unknown> = { total: 0, sent: 0, failed: 0 };
   try {
@@ -871,7 +968,8 @@ async function handleAnnouncement(body: AnnouncementBody) {
 
   return {
     ok: true,
-    notification_id: inserted?.id ?? null,
+    notification_id: insertedId,
+    ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
     fcm: fcmResult,
   };
 }

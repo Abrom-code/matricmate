@@ -72,6 +72,9 @@ class AuthenticationController extends GetxController
             return false;
           }),
         );
+        if (Get.isRegistered<TipsAndNewsController>()) {
+          unawaited(TipsAndNewsController.instance.syncRemote());
+        }
       }
     });
 
@@ -330,6 +333,11 @@ class AuthenticationController extends GetxController
   Future<void> _onResumeSync() async {
     try {
       if (authRepo.currentUser == null) return;
+
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        unawaited(TipsAndNewsController.instance.syncRemote());
+      }
+
       if (!Get.isRegistered<SyncingController>()) return;
 
       final lastSync = await SyncPrefs.lastSubjectsSync();
@@ -364,6 +372,9 @@ class AuthenticationController extends GetxController
 
       try {
         await userRepo.clearLocalUser();
+      } catch (_) {}
+      try {
+        await DatabaseService.instance.clearTipsAndNewsData();
       } catch (_) {}
 
       // Clean up remote subscriptions and session with strict timeouts

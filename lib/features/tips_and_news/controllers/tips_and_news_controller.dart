@@ -35,6 +35,7 @@ class TipsAndNewsController extends GetxController {
   final RxBool isLoading = false.obs;
   final RxBool isRefreshing = false.obs;
   final RxString searchQuery = ''.obs;
+  final RxnString lastSyncError = RxnString();
 
   /// Multi-selection mode for batch deletion
   final RxBool isSelectionMode = false.obs;
@@ -47,6 +48,8 @@ class TipsAndNewsController extends GetxController {
   bool get hasUnread => unreadCount.value > 0;
 
   DateTime _lastSyncAt = DateTime(2000);
+  bool _hasSyncedSuccessfully = false;
+  bool get hasSyncedSuccessfully => _hasSyncedSuccessfully;
   static const _syncCooldown = Duration(seconds: 45);
   Future<void>? _inFlightSync;
 
@@ -61,13 +64,19 @@ class TipsAndNewsController extends GetxController {
     }
   }
 
-  /// Clears in-memory state and sync cooldown on logout or account deletion
-  /// so the next user session always performs a fresh sync.
+  /// Clears in-memory state, filters, and sync cooldown on logout or account
+  /// deletion so the next user session always performs a fresh sync.
   void resetForAuthChange() {
     _lastSyncAt = DateTime(2000);
+    _hasSyncedSuccessfully = false;
     _inFlightSync = null;
+    lastSyncError.value = null;
     allItems.clear();
     unreadCount.value = 0;
+    selectedTab.value = TipsNewsTab.all;
+    subFilter.value = TipsNewsSubFilter.all;
+    searchQuery.value = '';
+    displayLimit.value = pageSize;
     selectedIds.clear();
     isSelectionMode.value = false;
   }
@@ -248,6 +257,8 @@ class TipsAndNewsController extends GetxController {
       final updated = await _repo.syncFromRemote(throwOnError: true);
       allItems.assignAll(updated);
       _lastSyncAt = DateTime.now();
+      _hasSyncedSuccessfully = true;
+      lastSyncError.value = null;
 
       final count = await _repo.getUnreadCount();
       unreadCount.value = count;
@@ -256,6 +267,8 @@ class TipsAndNewsController extends GetxController {
         ToastHelper.success('Updated tips & news');
       }
     } catch (e) {
+      lastSyncError.value =
+          e is String ? e : AppExceptionHandler.handle(e).message;
       if (isManual) {
         if (e is String) {
           ToastHelper.warning(e);

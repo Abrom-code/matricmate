@@ -50,10 +50,13 @@ class _OthersScreenState extends State<OthersScreen> {
     }
   }
 
-  Future<void> _refreshAll() async {
+  Future<void> _refreshAll({bool rethrowTipsError = false}) async {
     await Future.wait([
       controller.loadAll(isManualRefresh: true),
-      TipsAndNewsController.instance.syncRemote(isManual: true),
+      TipsAndNewsController.instance.syncRemote(
+        isManual: true,
+        rethrowOnError: rethrowTipsError,
+      ),
     ]);
   }
 
@@ -91,7 +94,7 @@ class _OthersScreenState extends State<OthersScreen> {
             child: Obx(
               () => ReactiveRefreshButton(
                 isRefreshing: controller.isRefreshing.value,
-                onRefresh: _refreshAll,
+                onRefresh: () => _refreshAll(rethrowTipsError: true),
                 tooltip: 'Refresh',
                 onSuccessMessage: 'Overview updated',
               ),

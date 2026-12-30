@@ -28,7 +28,7 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
     super.initState();
     controller = TipsAndNewsController.instance;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && controller.allItems.isEmpty) {
+      if (mounted) {
         controller.syncRemote();
       }
     });
@@ -369,13 +369,16 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                             ),
                             const SizedBox(height: 16),
                             Text(
-                              controller.searchQuery.value.isNotEmpty
-                                  ? 'No matching results found'
-                                  : controller.subFilter.value == TipsNewsSubFilter.saved
-                                      ? 'No saved items yet'
-                                      : controller.subFilter.value == TipsNewsSubFilter.unread
-                                          ? 'All caught up! No unread updates'
-                                          : 'No ${controller.selectedTab.value == TipsNewsTab.tips ? 'tips' : controller.selectedTab.value == TipsNewsTab.news ? 'news' : 'updates'} yet',
+                              controller.allItems.isEmpty &&
+                                      controller.lastSyncError.value != null
+                                  ? 'Could not load updates'
+                                  : controller.searchQuery.value.isNotEmpty
+                                      ? 'No matching results found'
+                                      : controller.subFilter.value == TipsNewsSubFilter.saved
+                                          ? 'No saved items yet'
+                                          : controller.subFilter.value == TipsNewsSubFilter.unread
+                                              ? 'All caught up! No unread updates'
+                                              : 'No ${controller.selectedTab.value == TipsNewsTab.tips ? 'tips' : controller.selectedTab.value == TipsNewsTab.news ? 'news' : 'updates'} yet',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.bold,
@@ -384,17 +387,32 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              controller.searchQuery.value.isNotEmpty
-                                  ? 'Try adjusting your search terms'
-                                  : controller.subFilter.value == TipsNewsSubFilter.saved
-                                      ? 'Tap the bookmark icon on any tip or news to save it here for quick review.'
-                                      : 'Check back soon! New tips and news will appear here when published.',
+                              controller.allItems.isEmpty &&
+                                      controller.lastSyncError.value != null
+                                  ? controller.lastSyncError.value!
+                                  : controller.searchQuery.value.isNotEmpty
+                                      ? 'Try adjusting your search terms'
+                                      : controller.subFilter.value == TipsNewsSubFilter.saved
+                                          ? 'Tap the bookmark icon on any tip or news to save it here for quick review.'
+                                          : 'Check back soon! New tips and news will appear here when published.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
                                 color: dark ? AppColors.darkGrey : AppColors.textSecondary,
                               ),
                             ),
+                            if (controller.allItems.isEmpty &&
+                                controller.lastSyncError.value != null) ...[
+                              const SizedBox(height: 16),
+                              OutlinedButton.icon(
+                                onPressed: () => controller.syncRemote(
+                                  isManual: true,
+                                  showToast: true,
+                                ),
+                                icon: const Icon(Iconsax.refresh_copy, size: 16),
+                                label: const Text('Retry'),
+                              ),
+                            ],
                           ],
                         ),
                       ),

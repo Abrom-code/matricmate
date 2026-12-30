@@ -927,14 +927,29 @@ class DatabaseService extends GetxController {
         await txn.delete('chapters');
         await txn.delete('subjects');
         await txn.delete('user');
-        await txn.delete('tips_and_news');
-        await txn.delete('tips_news_reads');
-        await txn.delete('tips_news_user_pins');
-        await txn.delete('tips_news_deletions');
+        await _clearTipsAndNewsTables(txn);
       });
     } catch (e) {
       rethrow;
     }
+  }
+
+  Future<void> _clearTipsAndNewsTables(DatabaseExecutor txn) async {
+    await txn.delete('tips_and_news');
+    await txn.delete('tips_news_reads');
+    await txn.delete('tips_news_user_pins');
+    await txn.delete('tips_news_deletions');
+  }
+
+  /// Clears user-scoped Tips & News cache, reads, pins, and deletion tombstones
+  /// on logout so another account signing in on the same device fetches cleanly.
+  Future<void> clearTipsAndNewsData() async {
+    try {
+      final db = await instance.database;
+      await db.transaction((txn) async {
+        await _clearTipsAndNewsTables(txn);
+      });
+    } catch (_) {}
   }
 
   Future<void> insetData(String table, Map<String, dynamic> value) async {
@@ -1345,7 +1360,10 @@ class DatabaseService extends GetxController {
   /// Upserts remote tips and news items into local SQLite cache.
   /// Preserves existing local `is_read` status without relying on SQLite >= 3.24 UPSERT syntax.
   /// Skips any items deleted locally by the user so remote sync never re-inserts them.
-  Future<void> saveTipsAndNews(List<Map<String, dynamic>> items) async {
+  Future<void> saveTipsAndNews(
+    List<Map<String, dynamic>> items, {
+    bool pruneMissing = false,
+  }) async {
     if (items.isEmpty) return;
     final db = await database;
     await db.execute('''
@@ -1391,11 +1409,14 @@ class DatabaseService extends GetxController {
       }
     }
 
+    final remoteIds = <int>{};
     await db.transaction((txn) async {
       final batch = txn.batch();
       for (final item in items) {
         final rawId = (item['id'] as num?)?.toInt();
-        if (rawId == null || deletedSet.contains(rawId)) {
+        if (rawId == null) continue;
+        remoteIds.add(rawId);
+        if (deletedSet.contains(rawId)) {
           continue; // Skip items previously deleted by the user!
         }
 
@@ -1423,6 +1444,14 @@ class DatabaseService extends GetxController {
           conflictAlgorithm: ConflictAlgorithm.replace,
         );
       }
+      if (pruneMissing && remoteIds.isNotEmpty) {
+        final placeholders = remoteIds.map((_) => '?').join(',');
+        batch.delete(
+          'tips_and_news',
+          where: 'id NOT IN ($placeholders)',
+          whereArgs: remoteIds.toList(),
+        );
+      }
       await batch.commit(noResult: true);
     });
   }
@@ -1431,7 +1460,7 @@ class DatabaseService extends GetxController {
   /// Excludes any items deleted locally by the user.
   Future<List<Map<String, dynamic>>> getTipsAndNews({
     String? category,
-    int limit = 50,
+    int limit = 100,
   }) async {
     final db = await database;
     try {
@@ -1475,7 +1504,7 @@ class DatabaseService extends GetxController {
 
       return await db.rawQuery(query, args);
     } catch (_) {
-      return [];
+      rethrow;
     }
   }
 

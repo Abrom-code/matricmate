@@ -1,13 +1,76 @@
+import 'dart:convert';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/data/repositories/tips_and_news/tips_and_news_repository.dart';
 import 'package:matricmate/features/notifications/screens/widgets/notification_body_text.dart';
 import 'package:matricmate/features/tips_and_news/controllers/tips_and_news_controller.dart';
 import 'package:matricmate/features/tips_and_news/models/tips_and_news_model.dart';
 import 'package:matricmate/features/tips_and_news/screens/tips_and_news_detail_screen.dart';
+import 'package:matricmate/features/tips_and_news/screens/tips_and_news_screen.dart';
 import 'package:matricmate/features/tips_and_news/screens/widgets/tips_news_card.dart';
+import 'package:matricmate/utils/exceptions/app_failure_model.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class FakeTipsDatabaseService extends GetxController
+    implements DatabaseService {
+  final List<Map<String, dynamic>> storedRows = [];
+  bool lastPruneMissing = false;
+
+  @override
+  Future<void> saveTipsAndNews(
+    List<Map<String, dynamic>> items, {
+    bool pruneMissing = false,
+  }) async {
+    lastPruneMissing = pruneMissing;
+    storedRows
+      ..clear()
+      ..addAll(items.map((e) => Map<String, dynamic>.from(e)));
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getTipsAndNews({
+    String? category,
+    int limit = 100,
+  }) async {
+    return List<Map<String, dynamic>>.from(storedRows);
+  }
+
+  @override
+  Future<int> getUnreadTipsAndNewsCount() async =>
+      storedRows.where((r) => r['is_read'] != 1 && r['is_read'] != true).length;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Session _makeTestSession(String accessToken, String refreshToken) {
+  final header = base64Url
+      .encode(utf8.encode('{"alg":"HS256","typ":"JWT"}'))
+      .replaceAll('=', '');
+  final exp = (DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000) + 3600;
+  final payload = base64Url
+      .encode(utf8.encode(jsonEncode({'sub': 'u-1', 'exp': exp})))
+      .replaceAll('=', '');
+  return Session(
+    accessToken: accessToken.contains('.') ? accessToken : '$header.$payload.$accessToken',
+    refreshToken: refreshToken,
+    tokenType: 'bearer',
+    expiresIn: 3600,
+    user: const User(
+      id: 'u-1',
+      appMetadata: {},
+      userMetadata: {},
+      aud: 'authenticated',
+      createdAt: '2026-11-01T00:00:00Z',
+    ),
+  );
+}
 
 class FakeTipsAndNewsRepository implements TipsAndNewsRepository {
   List<TipsAndNewsModel> localItems = [];
@@ -644,6 +707,208 @@ void main() {
         throwsException,
       );
     });
+
+    test('resetForAuthChange clears filters, error state, and sync status', () async {
+      Get.reset();
+      final repo = FakeTipsAndNewsRepository()
+        ..remoteItems = [
+          TipsAndNewsModel(
+            id: 107,
+            title: 'Tip 107',
+            content: 'Body',
+            category: 'tip',
+            createdAt: DateTime(2026, 11, 20),
+          ),
+        ];
+
+      final ctrl = TipsAndNewsController(
+        repository: repo,
+        isAuthenticated: () => true,
+      );
+      await ctrl.syncRemote();
+      expect(ctrl.hasSyncedSuccessfully, isTrue);
+
+      ctrl.selectTab(TipsNewsTab.tips);
+      ctrl.selectSubFilter(TipsNewsSubFilter.saved);
+      ctrl.updateSearch('study');
+
+      ctrl.resetForAuthChange();
+      expect(ctrl.hasSyncedSuccessfully, isFalse);
+      expect(ctrl.lastSyncError.value, isNull);
+      expect(ctrl.selectedTab.value, TipsNewsTab.all);
+      expect(ctrl.subFilter.value, TipsNewsSubFilter.all);
+      expect(ctrl.searchQuery.value, isEmpty);
+      expect(ctrl.allItems, isEmpty);
+
+      // Next failed background sync records lastSyncError and keeps hasSyncedSuccessfully false
+      repo.shouldThrow = true;
+      await ctrl.syncRemote();
+      expect(ctrl.hasSyncedSuccessfully, isFalse);
+      expect(ctrl.lastSyncError.value, isNotNull);
+
+      // Recovery clears error and marks hasSyncedSuccessfully true
+      repo.shouldThrow = false;
+      await ctrl.syncRemote();
+      expect(ctrl.hasSyncedSuccessfully, isTrue);
+      expect(ctrl.lastSyncError.value, isNull);
+    });
+
+    test('TipsAndNewsRepository refreshes session and retries once on PGRST301 JWT expired', () async {
+      final staleSession = _makeTestSession('stale', 'rt-old');
+      final freshSession = _makeTestSession('fresh', 'rt-new');
+
+      var restCalls = 0;
+      var refreshCalls = 0;
+      final seenAuthHeaders = <String?>[];
+      final seenRequests = <String>[];
+      final mockHttp = MockClient((req) async {
+        seenRequests.add('${req.method} ${req.url}');
+        if (req.url.path.endsWith('/auth/v1/token') &&
+            req.url.queryParameters['grant_type'] == 'refresh_token') {
+          refreshCalls++;
+          return http.Response(
+            jsonEncode(freshSession.toJson()),
+            200,
+            request: req,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (req.url.path.endsWith('/rest/v1/tips_and_news')) {
+          restCalls++;
+          seenAuthHeaders.add(
+            req.headers['Authorization'] ?? req.headers['authorization'],
+          );
+          if (restCalls == 1) {
+            return http.Response(
+              jsonEncode({'code': 'PGRST301', 'message': 'JWT expired'}),
+              401,
+              request: req,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode([
+              {
+                'id': 107,
+                'title': 'Recovered Study Tip',
+                'content': 'Tip body',
+                'category': 'tip',
+                'author': 'MatricMate Team',
+                'audience': 'both',
+                'is_pinned': false,
+                'is_published': true,
+                'created_at': '2026-11-20T11:58:32Z',
+              },
+            ]),
+            200,
+            request: req,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('[]', 200, request: req);
+      });
+
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'anon-key',
+        httpClient: mockHttp,
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+      addTearDown(client.dispose);
+
+      await client.auth.setInitialSession(jsonEncode(staleSession.toJson()));
+      final db = FakeTipsDatabaseService();
+      final repo = TipsAndNewsRepository(
+        databaseService: db,
+        supabaseClient: client,
+        checkConnected: () async => true,
+      );
+
+      expect(repo.hasAuthenticatedUser, isTrue);
+      late final List<TipsAndNewsModel> items;
+      try {
+        items = await repo.syncFromRemote(throwOnError: true);
+      } catch (e) {
+        final msg = e is AppFailure ? '${e.title}: ${e.message} (code=${e.code})' : '$e';
+        fail('syncFromRemote failed with $msg (restCalls=$restCalls, refreshCalls=$refreshCalls, seenAuthHeaders=$seenAuthHeaders, seenRequests=$seenRequests)');
+      }
+
+      expect(refreshCalls, equals(1));
+      expect(restCalls, equals(2));
+      expect(
+        seenAuthHeaders,
+        equals([
+          'Bearer ${staleSession.accessToken}',
+          'Bearer ${freshSession.accessToken}',
+        ]),
+      );
+      expect(db.lastPruneMissing, isTrue);
+      expect(items.length, equals(1));
+      expect(items.first.id, equals(107));
+      expect(items.first.title, equals('Recovered Study Tip'));
+    });
+
+    testWidgets(
+      'TipsAndNewsScreen syncs on open even when older items are already cached',
+      (tester) async {
+        Get.reset();
+        final cachedNews = TipsAndNewsModel(
+          id: 111,
+          title: 'Old Cached News',
+          content: 'Old body',
+          category: 'news',
+          createdAt: DateTime(2026, 12, 27),
+        );
+        final remoteTip = TipsAndNewsModel(
+          id: 107,
+          title: 'New Study Tip',
+          content: 'Tip body',
+          category: 'tip',
+          createdAt: DateTime(2026, 11, 20),
+        );
+
+        final repo = FakeTipsAndNewsRepository()
+          ..localItems = [cachedNews]
+          ..remoteItems = [cachedNews, remoteTip];
+
+        final ctrl = TipsAndNewsController(
+          repository: repo,
+          isAuthenticated: () => true,
+        );
+        ctrl.allItems.assignAll([cachedNews]);
+        Get.put<TipsAndNewsController>(ctrl);
+
+        await tester.pumpWidget(
+          const GetMaterialApp(home: TipsAndNewsScreen()),
+        );
+        await tester.pump();
+
+        expect(repo.remoteSyncCalls, equals(1));
+        expect(find.text('Old Cached News'), findsOneWidget);
+        expect(find.text('New Study Tip'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'TipsAndNewsScreen shows sync error and Retry button when empty after failure',
+      (tester) async {
+        Get.reset();
+        final repo = FakeTipsAndNewsRepository()..shouldThrow = true;
+        final ctrl = TipsAndNewsController(
+          repository: repo,
+          isAuthenticated: () => true,
+        );
+        Get.put<TipsAndNewsController>(ctrl);
+
+        await tester.pumpWidget(
+          const GetMaterialApp(home: TipsAndNewsScreen()),
+        );
+        await tester.pump();
+
+        expect(find.text('Could not load updates'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
+      },
+    );
   });
 }
 

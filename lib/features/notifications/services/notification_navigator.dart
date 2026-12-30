@@ -84,11 +84,14 @@ class NotificationTestOpener {
 
       final challenge = LeaderboardChallengeModel.fromJson(row);
       final user = UserController.instance.user.value;
-      final isPremium = user.isActive;
+      final canAccessChallenge = ChallengeAccessHelper.canAccess(
+        challenge: challenge,
+        user: user,
+      );
       final userStream = user.stream.toLowerCase().trim();
 
-      // 1. Premium Gate
-      if (!isPremium) {
+      // 1. Premium Gate (allow free/admin challenges and closed leaderboard routing)
+      if (!canAccessChallenge && !challenge.isClosed && !challenge.isArchived) {
         NavigationController.navigateToTab(1);
         return;
       }
@@ -143,6 +146,13 @@ class NotificationTestOpener {
       final homeCtrl = Get.isRegistered<ChallengeHomeController>()
           ? ChallengeHomeController.instance
           : Get.put(ChallengeHomeController());
+
+      final isAlreadyListed =
+          homeCtrl.availableChallenges.any((c) => c.id == challenge.id) ||
+          homeCtrl.completedChallenges.any((c) => c.id == challenge.id);
+      if (!isAlreadyListed) {
+        unawaited(homeCtrl.loadAllChallenges(showLoading: false));
+      }
 
       if ((challenge.isLive || challenge.isScheduled) && !isUserSubmitted) {
         homeCtrl.switchTab(0);

@@ -478,6 +478,52 @@ void main() {
         expect(find.textContaining('Registration Notice'), findsOneWidget);
         expect(find.textContaining('essential info'), findsOneWidget);
         expect(find.textContaining('Telegram Group'), findsOneWidget);
+
+        // Verify outer tags wrapping links and Markdown headings don't leak brackets
+        final detailRichTexts = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((r) => r.text.toPlainText())
+            .join('\n');
+        expect(detailRichTexts, isNot(contains('[color=')));
+        expect(detailRichTexts, isNot(contains('# Welcome')));
+      },
+    );
+
+    testWidgets(
+      'Tips & News handles formatting wrapping links and nested colored bold cleanly',
+      (tester) async {
+        Get.reset();
+        Get.put<TipsAndNewsController>(FakeTipsAndNewsController());
+
+        final item = TipsAndNewsModel(
+          id: 100,
+          title: '[c=red][b]Exam Notice[/b][/c]',
+          content:
+              '[b]Join [a href="https://t.me/matric_et"]Telegram[/a] now[/b]\n'
+              '[h]Highlight[/h] and ~~old~~ **bold** [s]strike[/s]',
+          category: 'tip',
+          author: 'Academic Team',
+          createdAt: DateTime.now(),
+        );
+
+        await tester.pumpWidget(
+          GetMaterialApp(
+            home: TipsAndNewsDetailScreen(item: item),
+          ),
+        );
+
+        final allPlain = tester
+            .widgetList<RichText>(find.byType(RichText))
+            .map((r) => r.text.toPlainText())
+            .join('\n');
+
+        expect(allPlain, contains('Exam Notice'));
+        expect(allPlain, contains('Join Telegram now'));
+        expect(allPlain, isNot(contains('[b]')));
+        expect(allPlain, isNot(contains('[c=red]')));
+        expect(allPlain, isNot(contains('[h]')));
+        expect(allPlain, isNot(contains('**')));
+        expect(allPlain, isNot(contains('~~')));
       },
     );
   });

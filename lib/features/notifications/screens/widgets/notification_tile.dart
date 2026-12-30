@@ -11,6 +11,7 @@ import 'package:matricmate/features/notifications/services/notification_link_par
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/formatter/formatter.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
+import 'package:matricmate/utils/helpers/rich_text_parser.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class NotificationTile extends StatelessWidget {
@@ -124,8 +125,14 @@ class NotificationTile extends StatelessWidget {
 
     if (_isChallenge) {
       LeaderboardChallengeModel? matchedChallenge;
-      final challengeId = notification.payload['challenge_id']?.toString() ??
+      final fromPayload = notification.payload['challenge_id']?.toString() ??
           notification.payload['id']?.toString();
+      final challengeId = (fromPayload != null && fromPayload.trim().isNotEmpty)
+          ? fromPayload.trim()
+          : NotificationLinkParser.extractAllLinks(
+              notification.body,
+              payload: notification.payload,
+            ).firstWhereOrNull((l) => l.challengeId != null)?.challengeId;
 
       if (challengeId != null && challengeId.isNotEmpty) {
         // 1. Check in-memory controller for 0ms instant match
@@ -383,23 +390,27 @@ class NotificationTile extends StatelessWidget {
                     const SizedBox(height: 4),
 
                     // Title
-                    Text(
-                      NotificationLinkParser.stripTags(notification.title),
+                    Text.rich(
+                      RichTextParser.parse(
+                        NotificationLinkParser.stripLinksOnly(notification.title)
+                            .replaceAll(RegExp(r'\s*\n+\s*'), ' '),
+                        TextStyle(
+                          fontWeight: isUnread ? FontWeight.w800 : FontWeight.w700,
+                          fontSize: 14.5,
+                          letterSpacing: -0.2,
+                          color: dark ? AppColors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: isUnread ? FontWeight.w800 : FontWeight.w700,
-                        fontSize: 14.5,
-                        letterSpacing: -0.2,
-                        color: dark ? AppColors.white : const Color(0xFF0F172A),
-                      ),
                     ),
 
                     const SizedBox(height: 3),
 
                     // Body clamped to 2 lines
                     Text(
-                      NotificationLinkParser.stripTags(notification.body),
+                      NotificationLinkParser.stripTags(notification.body)
+                          .replaceAll(RegExp(r'\s*\n+\s*'), ' '),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

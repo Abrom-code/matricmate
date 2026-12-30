@@ -81,9 +81,19 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     }
   }
 
-  Future<void> _fetchChallengeIfPresent() async {
-    final challengeId = notification.payload['challenge_id']?.toString() ??
+  String? get _resolvedChallengeId {
+    final fromPayload = notification.payload['challenge_id']?.toString() ??
         notification.payload['id']?.toString();
+    if (fromPayload != null && fromPayload.trim().isNotEmpty) {
+      return fromPayload.trim();
+    }
+    return _actionLinks
+        .firstWhereOrNull((l) => l.challengeId != null)
+        ?.challengeId;
+  }
+
+  Future<void> _fetchChallengeIfPresent() async {
+    final challengeId = _resolvedChallengeId;
     if (challengeId != null &&
         challengeId.isNotEmpty &&
         _isChallengeNotification) {
@@ -194,9 +204,7 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
         }
 
         if (_isChallengeClosed && (_loadedChallenge?.shouldShowLeaderboard ?? true)) {
-          final challengeId = notification.payload['challenge_id']?.toString() ??
-              notification.payload['id']?.toString() ??
-              _loadedChallenge?.id;
+          final challengeId = _resolvedChallengeId ?? _loadedChallenge?.id;
           if (challengeId != null && challengeId.isNotEmpty) {
             ChallengeAccessHelper.openLeaderboard(
               challengeId: challengeId,
@@ -207,7 +215,11 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
             return;
           }
         }
-        await NotificationTestOpener.open(notification.payload);
+        final targetChallengeId = _resolvedChallengeId ?? _loadedChallenge?.id;
+        await NotificationTestOpener.open({
+          ...notification.payload,
+          if (targetChallengeId != null) 'challenge_id': targetChallengeId,
+        });
         return;
       }
 
@@ -409,8 +421,9 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
                   const SizedBox(height: 14),
 
                   // Title
-                  Text(
-                    NotificationLinkParser.stripTags(notification.title),
+                  NotificationBodyText(
+                    text: notification.title,
+                    payload: notification.payload,
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
@@ -739,31 +752,38 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     required bool dark,
   }) {
     final isPremium = link.isPremiumUpgrade;
+    final isChallenge = link.isChallenge;
     final isTelegram = link.isTelegram;
     final isPlayStore = link.isPlayStore;
     final isContact = link.isContactOrSupport;
 
     final bgColor = isPremium
         ? const Color(0xFFD97706)
-        : (isTelegram
-            ? const Color(0xFF0284C7)
-            : (isPlayStore
-                ? const Color(0xFF10B981)
-                : (isPrimary
-                    ? AppColors.primary
-                    : (dark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)))));
-    final fgColor = (isPremium || isTelegram || isPlayStore || isPrimary)
+        : (isChallenge
+            ? const Color(0xFF2563EB)
+            : (isTelegram
+                ? const Color(0xFF0284C7)
+                : (isPlayStore
+                    ? const Color(0xFF10B981)
+                    : (isPrimary
+                        ? AppColors.primary
+                        : (dark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFF1F5F9))))));
+    final fgColor = (isPremium || isChallenge || isTelegram || isPlayStore || isPrimary)
         ? Colors.white
         : (dark ? const Color(0xFFE2E8F0) : AppColors.primary);
     final borderColor = isPremium
         ? const Color(0xFFD97706)
-        : (isTelegram
-            ? const Color(0xFF0284C7)
-            : (isPlayStore
-                ? const Color(0xFF10B981)
-                : (isPrimary
-                    ? AppColors.primary
-                    : (dark ? AppColors.darkBorder : const Color(0xFFCBD5E1)))));
+        : (isChallenge
+            ? const Color(0xFF2563EB)
+            : (isTelegram
+                ? const Color(0xFF0284C7)
+                : (isPlayStore
+                    ? const Color(0xFF10B981)
+                    : (isPrimary
+                        ? AppColors.primary
+                        : (dark ? AppColors.darkBorder : const Color(0xFFCBD5E1))))));
 
     return SizedBox(
       width: double.infinity,
@@ -787,6 +807,8 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
           children: [
             if (isPremium)
               const Icon(Icons.workspace_premium_rounded, size: 20)
+            else if (isChallenge)
+              const Icon(Icons.emoji_events_rounded, size: 20)
             else if (isTelegram)
               Transform.rotate(
                 angle: -25 * (3.141592653589793 / 180),

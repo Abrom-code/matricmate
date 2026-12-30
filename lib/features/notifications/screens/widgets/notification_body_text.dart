@@ -100,6 +100,11 @@ class _NotificationBodyTextState extends State<NotificationBodyText> {
             BBTableWidget(
               rows: bSeg.tableRows!,
               baseStyle: baseStyle,
+              cellBuilder: (cellText, cellStyle) => _buildRichTextWidget(
+                cellText,
+                cellStyle,
+                effectiveLinkStyle,
+              ),
             ),
           );
           blockWidgets.add(const SizedBox(height: 10));
@@ -134,80 +139,173 @@ class _NotificationBodyTextState extends State<NotificationBodyText> {
   }
 
   /// Builds a [Text.rich] combining interactive links and RichTextParser formatting.
+  ///
+  /// Tokenizes links before running [RichTextParser] so outer tags wrapping a link
+  /// (e.g. `[b]... [a]...[/a] ...[/b]`) remain intact across the full span tree.
   Widget _buildRichTextWidget(
     String rawChunk,
     TextStyle baseStyle,
     TextStyle linkStyle,
   ) {
-    final segments = NotificationLinkParser.parseSegments(
+    final (tokenizedText, links) = NotificationLinkParser.tokenizeLinks(
       rawChunk,
       payload: widget.payload,
     );
 
-    if (segments.isEmpty) {
-      return Text(rawChunk, style: baseStyle);
+    final parsedSpan = RichTextParser.parse(tokenizedText, baseStyle);
+    if (links.isEmpty) {
+      return Text.rich(parsedSpan, style: baseStyle);
     }
 
-    final spans = <InlineSpan>[];
-    for (final seg in segments) {
-      if (seg.isLink && seg.link != null) {
-        final targetUrl = seg.link!.url;
-        final recognizer = TapGestureRecognizer()
-          ..onTap = () {
-            if (widget.onLinkTap != null) {
-              widget.onLinkTap!(targetUrl);
-            } else {
-              NotificationLinkParser.launchLink(targetUrl);
-            }
-          };
-        _recognizers.add(recognizer);
+    final expandedSpan = _expandLinkTokens(
+      parsedSpan,
+      baseStyle,
+      linkStyle,
+      links,
+    );
 
-        // Parse inner formatting if markup present, else use direct styled TextSpan
-        final hasInnerMarkup = seg.text.contains(r'$') ||
-            seg.text.contains(r'\') ||
-            seg.text.contains('[') ||
-            seg.text.contains('*') ||
-            seg.text.contains('<');
+    return Text.rich(expandedSpan, style: baseStyle);
+  }
 
-        if (hasInnerMarkup) {
-          final innerLinkSpan = RichTextParser.parse(seg.text, linkStyle);
-          spans.add(
+  InlineSpan _expandLinkTokens(
+    InlineSpan span,
+    TextStyle inheritedStyle,
+    TextStyle linkStyle,
+    List<NotificationLink> links,
+  ) {
+    if (span is! TextSpan) return span;
+
+    final effectiveStyle =
+        span.style != null ? inheritedStyle.merge(span.style) : inheritedStyle;
+
+    final List<InlineSpan> builtChildren = [];
+
+    final rawText = span.text;
+    if (rawText != null && rawText.contains(NotificationLinkParser.linkTokenPrefix)) {
+      int cursor = 0;
+      for (final match in NotificationLinkParser.linkTokenRegex.allMatches(rawText)) {
+        if (match.start > cursor) {
+          builtChildren.add(
             TextSpan(
-              children: [innerLinkSpan],
-              recognizer: recognizer,
-              mouseCursor: SystemMouseCursors.click,
+              text: rawText.substring(cursor, match.start),
+              style: span.style,
+            ),
+          );
+        }
+
+        final idx = int.tryParse(match.group(1) ?? '');
+        if (idx != null && idx >= 0 && idx < links.length) {
+          final link = links[idx];
+          builtChildren.add(
+            _buildInteractiveLinkSpan(
+              link: link,
+              surroundingStyle: effectiveStyle,
+              linkStyle: linkStyle,
             ),
           );
         } else {
-          spans.add(
-            TextSpan(
-              text: seg.text,
-              style: linkStyle,
-              recognizer: recognizer,
-              mouseCursor: SystemMouseCursors.click,
-            ),
+          builtChildren.add(
+            TextSpan(text: match.group(0), style: span.style),
           );
         }
-      } else {
-        // Parse question & explanation formatting (LaTeX math, bold, color, size, sub/sup, etc.)
-        var segStyle = baseStyle;
-        if (seg.isBold) segStyle = segStyle.copyWith(fontWeight: FontWeight.w900);
-        if (seg.isItalic) segStyle = segStyle.copyWith(fontStyle: FontStyle.italic);
-        if (seg.isUnderline) {
-          segStyle = segStyle.copyWith(
-            decoration: segStyle.decoration == null || segStyle.decoration == TextDecoration.none
-                ? TextDecoration.underline
-                : TextDecoration.combine([segStyle.decoration!, TextDecoration.underline]),
-          );
-        }
-        final richSpan = RichTextParser.parse(seg.text, segStyle);
-        spans.add(richSpan);
+
+        cursor = match.end;
+      }
+
+      if (cursor < rawText.length) {
+        builtChildren.add(
+          TextSpan(
+            text: rawText.substring(cursor),
+            style: span.style,
+          ),
+        );
       }
     }
 
-    return Text.rich(
-      TextSpan(children: spans),
-      style: baseStyle,
+    if (span.children != null) {
+      for (final child in span.children!) {
+        builtChildren.add(
+          _expandLinkTokens(child, effectiveStyle, linkStyle, links),
+        );
+      }
+    }
+
+    if (builtChildren.isEmpty) return span;
+
+    return TextSpan(
+      text: (rawText != null &&
+              rawText.contains(NotificationLinkParser.linkTokenPrefix))
+          ? null
+          : rawText,
+      style: span.style,
+      children: builtChildren,
+    );
+  }
+
+  InlineSpan _buildInteractiveLinkSpan({
+    required NotificationLink link,
+    required TextStyle surroundingStyle,
+    required TextStyle linkStyle,
+  }) {
+    final targetUrl = link.url;
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () {
+        if (widget.onLinkTap != null) {
+          widget.onLinkTap!(targetUrl);
+        } else {
+          NotificationLinkParser.launchLink(targetUrl);
+        }
+      };
+    _recognizers.add(recognizer);
+
+    final effectiveLinkStyle = surroundingStyle.copyWith(
+      color: linkStyle.color,
+      fontWeight:
+          surroundingStyle.fontWeight == FontWeight.w900 ? FontWeight.w900 : linkStyle.fontWeight,
+      decoration: linkStyle.decoration,
+      decorationColor: linkStyle.decorationColor,
+      decorationThickness: linkStyle.decorationThickness,
+    );
+
+    final hasInnerMarkup = link.text.contains(r'$') ||
+        link.text.contains(r'\') ||
+        link.text.contains('[') ||
+        link.text.contains('*') ||
+        link.text.contains('_') ||
+        link.text.contains('~') ||
+        link.text.contains('`') ||
+        link.text.contains('<');
+
+    if (hasInnerMarkup) {
+      final innerSpan = RichTextParser.parse(link.text, effectiveLinkStyle);
+      return _attachRecognizerToSpan(innerSpan, effectiveLinkStyle, recognizer);
+    }
+
+    return TextSpan(
+      text: link.text,
+      style: effectiveLinkStyle,
+      recognizer: recognizer,
+      mouseCursor: SystemMouseCursors.click,
+    );
+  }
+
+  InlineSpan _attachRecognizerToSpan(
+    InlineSpan span,
+    TextStyle fallbackStyle,
+    TapGestureRecognizer recognizer,
+  ) {
+    if (span is! TextSpan) return span;
+
+    final children = span.children
+        ?.map((c) => _attachRecognizerToSpan(c, span.style ?? fallbackStyle, recognizer))
+        .toList();
+
+    return TextSpan(
+      text: span.text,
+      style: span.style ?? fallbackStyle,
+      children: children,
+      recognizer: span.text != null ? recognizer : null,
+      mouseCursor: span.text != null ? SystemMouseCursors.click : MouseCursor.defer,
     );
   }
 }

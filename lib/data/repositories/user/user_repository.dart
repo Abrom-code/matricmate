@@ -32,29 +32,42 @@ class UserRepository {
 
   Future<void> saveUserRecord(UserModel user) async {
     try {
-      await _supabase.from('users').upsert(user.toJson(), onConflict: 'id').timeout(AppTimeouts.query);
-
+      // Persist locally first so an offline/transient remote error never leaves
+      // local SQLite without the authenticated user's identity.
       await databaseService.insetData('user', user.toMap());
+      await _supabase
+          .from('users')
+          .upsert(user.toJson(), onConflict: 'id')
+          .timeout(AppTimeouts.query);
     } catch (e) {
       throw AppExceptionHandler.handle(e);
     }
   }
 
+  /// Fetches the current user's profile row from `public.users`.
+  ///
+  /// Returns `null` only when no row exists in `public.users` (or `_uid` is
+  /// null). Network, auth, or timeout errors are rethrown so callers do not
+  /// mistake a transient failure for a missing profile.
+  Future<UserModel?> fetchCurrentUserDetailsOrThrow() async {
+    final uid = _uid;
+    if (uid == null) return null;
+
+    final data = await _supabase
+        .from('users')
+        .select()
+        .eq('id', uid)
+        .maybeSingle()
+        .timeout(AppTimeouts.query);
+
+    if (data == null) return null;
+
+    return UserModel.fromJson(data);
+  }
+
   Future<UserModel?> fetchCurrentUserDetails() async {
     try {
-      final uid = _uid;
-      if (uid == null) return null;
-
-      final data = await _supabase
-          .from('users')
-          .select()
-          .eq('id', uid)
-          .maybeSingle()
-          .timeout(AppTimeouts.query);
-
-      if (data == null) return null;
-
-      return UserModel.fromJson(data);
+      return await fetchCurrentUserDetailsOrThrow();
     } catch (e) {
       return null;
     }

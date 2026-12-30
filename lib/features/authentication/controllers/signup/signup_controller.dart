@@ -8,6 +8,7 @@ import 'package:matricmate/data/services/device_service.dart';
 import 'package:matricmate/data/services/session_service.dart';
 import 'package:matricmate/features/authentication/controllers/authentication_controller.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
+import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
@@ -114,9 +115,17 @@ class SignupController extends GetxController {
 
       final userRepository = Get.find<UserRepository>();
 
-      // Parallelize local user record save and device ID retrieval
+      // Hydrate local cache & in-memory UserController immediately so neither
+      // stream races nor transient remote errors leave user.id empty.
+      await userRepository.updateLocalUser(newUser);
+      if (Get.isRegistered<UserController>()) {
+        UserController.instance.user.value = newUser;
+      }
+
+      // Parallelize remote user record upsert (handle_new_user trigger also creates it)
+      // and device ID retrieval.
       final results = await Future.wait([
-        userRepository.saveUserRecord(newUser),
+        userRepository.saveUserRecord(newUser).catchError((_) {}),
         DeviceService.getDeviceId(),
       ]);
 

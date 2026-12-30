@@ -131,6 +131,11 @@ class NotesRepository {
       if (e.status == 401) {
         throw 'You must be logged in to access this note.';
       } else if (e.status == 403) {
+        final details = e.details;
+        final errMsg = details is Map ? details['error']?.toString() ?? '' : '';
+        if (errMsg.toLowerCase().contains('profile not found')) {
+          throw 'Your profile is still syncing with the server. Please refresh and try again.';
+        }
         throw 'Premium access is required to view this note.';
       } else if (e.status == 404) {
         throw 'Note or file not found.';

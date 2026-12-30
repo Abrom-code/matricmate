@@ -516,7 +516,11 @@ class ChallengeArchiveController extends GetxController {
 
     try {
       isDownloading[challenge.id] = true;
-      final userId = UserController.instance.user.value.id;
+      final userId = await UserController.instance.ensureAuthenticatedUserId();
+      if (userId.isEmpty) {
+        ToastHelper.warning('Session expired. Please log in again.');
+        return;
+      }
 
       final bundle = await _repo.fetchChallengeBundle(
         challengeId: challenge.id,

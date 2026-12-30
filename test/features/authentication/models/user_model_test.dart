@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
+import 'package:matricmate/utils/helpers/app_clock.dart';
 
 void main() {
+  tearDown(AppClock.reset);
+
   group('UserModel', () {
     final user = UserModel(
       id: 'user-1',
@@ -110,6 +113,51 @@ void main() {
       expect(parsed.subscriptionExpiresAt!.year, expiryDate.year);
       expect(parsed.subscriptionExpiresAt!.month, expiryDate.month);
       expect(parsed.isActive, isTrue);
+    });
+
+    test('hydrates from Auth metadata consistently with split full_name fallback', () {
+      final hydrated = UserModel.fromAuthMetadata(
+        id: 'uid-123',
+        email: 'khalid@example.com',
+        metadata: {
+          'full_name': 'Khalid Yimam Ali',
+          'stream': 'Social',
+        },
+      );
+
+      expect(hydrated.id, 'uid-123');
+      expect(hydrated.firstName, 'Khalid');
+      expect(hydrated.lastName, 'Yimam Ali');
+      expect(hydrated.email, 'khalid@example.com');
+      expect(hydrated.stream, 'social');
+      expect(hydrated.status, 'inactive');
+    });
+
+    test('evaluates isActive and isExpired against calibrated AppClock', () {
+      final realUtc = DateTime.now().toUtc();
+      // Expiry is 2 hours ahead of real UTC
+      final subUser = UserModel(
+        id: 'u-clock',
+        firstName: 'Test',
+        lastName: 'User',
+        email: 'test@example.com',
+        stream: 'natural',
+        status: 'active',
+        subscriptionExpiresAt: realUtc.add(const Duration(hours: 2)),
+      );
+
+      // Simulate device clock 5 hours ahead of real UTC
+      AppClock.calibrateFromServerUtc(
+        realUtc,
+        deviceUtcNow: realUtc.add(const Duration(hours: 5)),
+      );
+      expect(subUser.isActive, isTrue);
+      expect(subUser.isExpired, isFalse);
+
+      // Simulate server time having passed expiry
+      AppClock.calibrateFromServerUtc(realUtc.add(const Duration(hours: 3)));
+      expect(subUser.isActive, isFalse);
+      expect(subUser.isExpired, isTrue);
     });
   });
 }

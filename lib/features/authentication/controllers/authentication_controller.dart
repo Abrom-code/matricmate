@@ -23,6 +23,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:matricmate/features/authentication/controllers/login/login_controller.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/constants/app_timeouts.dart';
+import 'package:matricmate/utils/helpers/snackbar_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -93,6 +94,21 @@ class AuthenticationController extends GetxController
     }
   }
 
+  /// Persisted flag so returning users go straight to Login instead of the
+  /// welcome Sign Up / Login choice screen.
+  static const _unauthenticatedRoutes = <String>{
+    '',
+    Routes.loading,
+    Routes.authWelcome,
+    Routes.signup,
+    Routes.signIn,
+    Routes.forgotPassword,
+    Routes.verifyResetOtp,
+    Routes.resetPassword,
+  };
+
+  bool _handlingUnexpectedSignOut = false;
+
   /// Pre-loads local data then navigates to the appropriate screen.
   Future<void> _init() async {
     try {
@@ -100,18 +116,45 @@ class AuthenticationController extends GetxController
       if (user != null) {
         // Load user record before screenRedirect decides navigation
         await UserController.instance.loadLocalUser();
+        await UserController.instance.seedFromAuthUserIfEmpty(user);
       }
     } catch (_) {}
     screenRedirect();
+  }
+
+  /// Redirects to Login if an active Supabase session was dropped mid-use
+  /// (e.g. token revocation), preventing the user from remaining stranded on an
+  /// authenticated screen with an empty [UserController.user].
+  void handleUnexpectedSignOut() {
+    if (_handlingUnexpectedSignOut) return;
+    if (authRepo.currentUser != null) return;
+    final currentRoute = Get.currentRoute;
+    if (_unauthenticatedRoutes.contains(currentRoute)) return;
+
+    _handlingUnexpectedSignOut = true;
+    unawaited(() async {
+      try {
+        _initStarted = false;
+        await RealtimeService.instance.stop().catchError((_) {});
+        await userRepo.clearLocalUser().catchError((_) {});
+        Get.offAllNamed(Routes.signIn);
+        SnackbarHelper.warning(
+          'Session Expired',
+          'Please log in again to continue.',
+        );
+      } finally {
+        _handlingUnexpectedSignOut = false;
+      }
+    }());
   }
 
   Future<void> screenRedirect() async {
     final user = authRepo.currentUser;
 
     if (user == null) {
-      // New users see Signup; returning users (who logged in before) see Login.
+      // Returning users go to Login; new/fresh devices see Sign Up or Login choice.
       final hasLoggedIn = deviceStorage.read<bool>(_kHasLoggedInKey) ?? false;
-      Get.offAllNamed(hasLoggedIn ? Routes.signIn : Routes.signup);
+      Get.offAllNamed(hasLoggedIn ? Routes.signIn : Routes.authWelcome);
       return;
     }
 
@@ -192,6 +235,15 @@ class AuthenticationController extends GetxController
     } finally {
       isInitializing.value = false;
     }
+
+    final currentAuthUser = authRepo.currentUser;
+    if (currentAuthUser == null) {
+      await screenRedirect();
+      return;
+    }
+
+    // Never allow NavigationMenu to open with an empty UserModel id.
+    await UserController.instance.seedFromAuthUserIfEmpty(currentAuthUser);
 
     // Mark that this device has completed at least one successful login.
     deviceStorage.write(_kHasLoggedInKey, true);
@@ -412,7 +464,7 @@ class AuthenticationController extends GetxController
       }
 
       AppFullScreenLoader.stopLoading();
-      Get.offAllNamed(Routes.signIn);
+      Get.offAllNamed(Routes.authWelcome);
     } catch (e) {
       AppFullScreenLoader.stopLoading();
       throw AppExceptionHandler.handle(e);

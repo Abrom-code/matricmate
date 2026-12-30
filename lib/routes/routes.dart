@@ -20,6 +20,7 @@ import 'package:matricmate/features/authentication/screens/password_configuratio
 import 'package:matricmate/features/authentication/screens/password_configuration/verify_reset_otp.dart';
 import 'package:matricmate/features/authentication/screens/password_configuration/reset_password.dart';
 import 'package:matricmate/features/authentication/screens/signup/signup.dart';
+import 'package:matricmate/features/authentication/screens/welcome/auth_welcome.dart';
 import 'package:matricmate/features/exam/screens/bookmark/bookmark.dart';
 import 'package:matricmate/features/exam/screens/chapter/chapter.dart';
 import 'package:matricmate/features/exam/screens/tests_list/grade_tests.dart';
@@ -163,6 +164,10 @@ class AppRoutes {
     GetPage(name: Routes.userProfile, page: () => const ProfileScreen()),
 
     // auth
+    GetPage(
+      name: Routes.authWelcome,
+      page: () => const AuthWelcomeScreen(),
+    ),
     GetPage(
       name: Routes.signup,
       page: () => const SignupScreen(),

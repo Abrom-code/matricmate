@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:matricmate/data/services/clock_skew_http_client.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
 import 'package:flutter/material.dart';
@@ -51,11 +52,15 @@ Future<void> main() async {
       ? defineKey
       : (envKey ?? 'sb_publishable_OhdIkL0Tlwn4I9cbf-EDdA_Vp9uKhda');
 
-  // Initialize Supabase
+  // Initialize Supabase with clock-skew calibration & token-storm guard
+  final clockSkewHttpClient = ClockSkewHttpClient();
   await Supabase.initialize(
     url: supabaseUrl,
     publishableKey: supabaseKey,
+    httpClient: clockSkewHttpClient,
   );
+  clockSkewHttpClient.sessionProvider =
+      () => Supabase.instance.client.auth.currentSession;
 
   Get.put(AuthenticationRepository());
 

@@ -9,6 +9,7 @@ import 'package:matricmate/data/services/device_service.dart';
 import 'package:matricmate/data/services/session_service.dart';
 import 'package:matricmate/features/authentication/controllers/authentication_controller.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
+import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/helpers/snackbar_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
@@ -71,38 +72,41 @@ class LoginController extends GetxController {
       }
       final uid = user.id;
 
-      // Ensure user profile exists in public.users to satisfy foreign key constraints
+      // Fetch or auto-create user profile in public.users without ever
+      // overwriting an existing active profile on a transient network error.
+      final userRepo = Get.isRegistered<UserRepository>()
+          ? Get.find<UserRepository>()
+          : UserRepository();
+      late UserModel resolvedUser;
       try {
-        final userRepo = Get.isRegistered<UserRepository>()
-            ? Get.find<UserRepository>()
-            : UserRepository();
-        final existingProfile = await userRepo.fetchCurrentUserDetails();
-        if (existingProfile == null) {
-          final metadata = user.userMetadata ?? {};
-          final fullNameMeta = (metadata['full_name'] as String?)?.trim() ?? '';
-          var fName = (metadata['first_name'] as String?) ?? '';
-          var lName = (metadata['last_name'] as String?) ?? '';
-          if (fName.isEmpty && fullNameMeta.isNotEmpty) {
-            final parsed = UserModel.parseFullName(fullNameMeta);
-            fName = parsed.$1;
-            lName = parsed.$2;
-          }
-          final streamStr =
-              (metadata['stream'] as String?)?.toLowerCase().trim() ??
-                  'natural';
-          final fallbackUser = UserModel(
+        final existingProfile = await userRepo.fetchCurrentUserDetailsOrThrow();
+        if (existingProfile != null) {
+          resolvedUser = existingProfile;
+          await userRepo.updateLocalUser(existingProfile);
+        } else {
+          final fallbackUser = UserModel.fromAuthMetadata(
             id: uid,
-            firstName: fName,
-            lastName: lName,
             email: user.email ?? emailText,
-            stream: streamStr,
+            metadata: user.userMetadata,
           );
           await userRepo.saveUserRecord(fallbackUser);
+          resolvedUser = fallbackUser;
         }
       } catch (profileErr) {
+        resolvedUser = (await userRepo.getLocalUser()) ??
+            UserModel.fromAuthMetadata(
+              id: uid,
+              email: user.email ?? emailText,
+              metadata: user.userMetadata,
+            );
+        await userRepo.updateLocalUser(resolvedUser);
         if (kDebugMode) {
           debugPrint('[LoginController] Profile sync notice: $profileErr');
         }
+      }
+
+      if (Get.isRegistered<UserController>()) {
+        UserController.instance.user.value = resolvedUser;
       }
 
       final deviceId = await DeviceService.getDeviceId();

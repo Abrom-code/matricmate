@@ -1,3 +1,5 @@
+import 'package:matricmate/utils/helpers/app_clock.dart';
+
 class UserModel {
   final String id;
   final String firstName;
@@ -68,6 +70,35 @@ class UserModel {
   // from local db
   factory UserModel.fromMap(Map<String, dynamic> json) =>
       UserModel.fromJson(json);
+
+  /// Constructs a [UserModel] from Supabase Auth identity metadata.
+  factory UserModel.fromAuthMetadata({
+    required String id,
+    String? email,
+    Map<String, dynamic>? metadata,
+    String status = 'inactive',
+  }) {
+    final meta = metadata ?? const <String, dynamic>{};
+    final fullNameMeta = (meta['full_name'] as String?)?.trim() ?? '';
+    var fName = meta['first_name']?.toString() ?? '';
+    var lName = meta['last_name']?.toString() ?? '';
+    if (fName.isEmpty && lName.isEmpty && fullNameMeta.isNotEmpty) {
+      final parsed = UserModel.parseFullName(fullNameMeta);
+      fName = parsed.$1;
+      lName = parsed.$2;
+    }
+    final rawStream = meta['stream']?.toString().toLowerCase().trim() ?? '';
+    final streamStr = rawStream.isNotEmpty ? rawStream : 'natural';
+
+    return UserModel(
+      id: id,
+      firstName: fName,
+      lastName: lName,
+      email: (email ?? meta['email']?.toString() ?? '').trim(),
+      stream: streamStr,
+      status: status,
+    );
+  }
 
   /// TO JSON (Dart → Supabase) for profile operations only.
   /// NOTE: receipt_upload_count, subscription_plan, and
@@ -160,7 +191,7 @@ class UserModel {
   bool get isActive {
     if (status != 'active') return false;
     if (subscriptionExpiresAt == null) return true;
-    return subscriptionExpiresAt!.isAfter(DateTime.now());
+    return subscriptionExpiresAt!.isAfter(AppClock.utcNow());
   }
 
   bool get isPending => status == 'pending';
@@ -170,7 +201,7 @@ class UserModel {
   bool get isExpired =>
       status == 'active' &&
       subscriptionExpiresAt != null &&
-      subscriptionExpiresAt!.isBefore(DateTime.now());
+      subscriptionExpiresAt!.isBefore(AppClock.utcNow());
 
   bool get exceededUploadLimit => receiptUploadCount >= 2;
 
@@ -181,7 +212,7 @@ class UserModel {
   /// Human-readable remaining time (e.g. "184 days left").
   String get remainingDaysText {
     if (subscriptionExpiresAt == null) return '';
-    final diff = subscriptionExpiresAt!.difference(DateTime.now()).inDays;
+    final diff = subscriptionExpiresAt!.difference(AppClock.utcNow()).inDays;
     if (diff <= 0) return 'Expired';
     if (diff > 365) return '${(diff / 365).toStringAsFixed(1)} years left';
     if (diff > 30) return '${(diff / 30).floor()} months left';

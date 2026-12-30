@@ -151,7 +151,10 @@ class ChallengeAttemptController extends GetxController
         return;
       }
 
-      final userId = UserController.instance.user.value.id;
+      final userId = await UserController.instance.ensureAuthenticatedUserId();
+      if (userId.isEmpty) {
+        throw 'Session expired. Please log in again.';
+      }
       final data = await _repo.startAttempt(
         challengeId: challengeId,
         userId: userId,

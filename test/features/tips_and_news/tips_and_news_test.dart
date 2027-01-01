@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:intl/intl.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/data/repositories/tips_and_news/tips_and_news_repository.dart';
 import 'package:matricmate/features/notifications/screens/widgets/notification_body_text.dart';
@@ -458,19 +459,20 @@ void main() {
     );
 
     testWidgets(
-      'TipsAndNewsDetailScreen renders Source at the bottom after content',
+      'TipsAndNewsDetailScreen omits top Tip tag row and renders Source with timestamp at the bottom after content',
       (tester) async {
         Get.reset();
         final fakeCtrl = FakeTipsAndNewsController();
         Get.put<TipsAndNewsController>(fakeCtrl);
 
+        final createdAt = DateTime(2027, 1, 2, 14, 30);
         final item = TipsAndNewsModel(
           id: 1,
           title: 'Study Routine Tips',
           content: 'Main article content here.',
           category: 'tip',
           author: 'MatricMate Editorial Team',
-          createdAt: DateTime.now(),
+          createdAt: createdAt,
         );
 
         await tester.pumpWidget(
@@ -479,19 +481,27 @@ void main() {
           ),
         );
 
-        // Source label and author should be displayed
+        // Top 'Tip' badge row is removed; AppBar shows 'Study Tip'
+        expect(find.text('Tip'), findsNothing);
+        expect(find.text('Study Tip'), findsOneWidget);
+
+        // Source label, author, and formatted date/time should be displayed
+        final expectedTime = DateFormat('MMM dd, yyyy • h:mm a').format(createdAt);
         expect(find.text('Source'), findsOneWidget);
         expect(find.text('MatricMate Editorial Team'), findsOneWidget);
+        expect(find.text(expectedTime), findsOneWidget);
 
-        // Verify Source box appears below the article body text
+        // Verify Source box & timestamp appear below the article body text
         final contentFinder = find.text('Main article content here.');
         final sourceFinder = find.text('Source');
+        final timeFinder = find.text(expectedTime);
         expect(contentFinder, findsOneWidget);
-        expect(sourceFinder, findsOneWidget);
 
         final contentY = tester.getBottomLeft(contentFinder).dy;
         final sourceY = tester.getTopLeft(sourceFinder).dy;
+        final timeY = tester.getTopLeft(timeFinder).dy;
         expect(sourceY, greaterThan(contentY));
+        expect(timeY, greaterThan(contentY));
       },
     );
 

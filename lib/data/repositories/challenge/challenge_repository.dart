@@ -14,7 +14,7 @@ import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 
 class ChallengeRepository {
-  final _sb = Supabase.instance.client;
+  late final _sb = Supabase.instance.client;
 
   Future<void> _checkConnectivity() async {
     final hasInterface = await NetworkManager.instance.hasNetworkInterface();
@@ -44,17 +44,28 @@ class ChallengeRepository {
     try {
       rows = await _sb
           .from('leaderboard_challenges')
-          .select('*, subjects(name), challenge_questions(id), challenge_attempts(count)')
+          .select(
+            '*, subjects(name), challenge_questions(count), challenge_question_sets(*, challenge_questions(count)), challenge_attempts(count)',
+          )
           .inFilter('status', allowedStatuses)
           .order('created_at', ascending: false)
-          .timeout(const Duration(seconds: 6));
+          .timeout(AppTimeouts.query);
     } on PostgrestException catch (_) {
-      rows = await _sb
-          .from('leaderboard_challenges')
-          .select('*, subjects(name), challenge_questions(id)')
-          .inFilter('status', allowedStatuses)
-          .order('created_at', ascending: false)
-          .timeout(const Duration(seconds: 6));
+      try {
+        rows = await _sb
+            .from('leaderboard_challenges')
+            .select('*, subjects(name), challenge_questions(id), challenge_attempts(count)')
+            .inFilter('status', allowedStatuses)
+            .order('created_at', ascending: false)
+            .timeout(AppTimeouts.query);
+      } on PostgrestException catch (_) {
+        rows = await _sb
+            .from('leaderboard_challenges')
+            .select('*, subjects(name), challenge_questions(id)')
+            .inFilter('status', allowedStatuses)
+            .order('created_at', ascending: false)
+            .timeout(AppTimeouts.query);
+      }
     }
 
     final list = (rows as List)
@@ -69,6 +80,56 @@ class ChallengeRepository {
       }).toList();
     }
     return list;
+  }
+
+  /// Fetches a single challenge by ID regardless of status (`live`, `scheduled`,
+  /// `closed`, `archived`, or `draft`). Returns `null` if no record exists.
+  Future<LeaderboardChallengeModel?> fetchChallengeById(
+    String challengeId,
+  ) async {
+    final cleanId = challengeId.trim();
+    if (cleanId.isEmpty) return null;
+    await _checkConnectivity();
+
+    dynamic row;
+    try {
+      row = await _sb
+          .from('leaderboard_challenges')
+          .select(
+            '*, subjects(name), challenge_questions(count), challenge_question_sets(*, challenge_questions(count)), challenge_attempts(count)',
+          )
+          .eq('id', cleanId)
+          .maybeSingle()
+          .timeout(AppTimeouts.query);
+    } on PostgrestException catch (_) {
+      try {
+        row = await _sb
+            .from('leaderboard_challenges')
+            .select('*, subjects(name), challenge_questions(id), challenge_attempts(count)')
+            .eq('id', cleanId)
+            .maybeSingle()
+            .timeout(AppTimeouts.query);
+      } on PostgrestException catch (_) {
+        try {
+          row = await _sb
+              .from('leaderboard_challenges')
+              .select('*, subjects(name), challenge_questions(id)')
+              .eq('id', cleanId)
+              .maybeSingle()
+              .timeout(AppTimeouts.query);
+        } on PostgrestException catch (_) {
+          row = await _sb
+              .from('leaderboard_challenges')
+              .select('*, subjects(name)')
+              .eq('id', cleanId)
+              .maybeSingle()
+              .timeout(AppTimeouts.query);
+        }
+      }
+    }
+
+    if (row == null) return null;
+    return LeaderboardChallengeModel.fromJson(row as Map<String, dynamic>);
   }
 
   /// Verifies and publishes a draft challenge (Admin only).
@@ -785,16 +846,28 @@ class ChallengeRepository {
   }) async {
     await _checkConnectivity();
 
-    var query = _sb
-        .from('leaderboard_challenges')
-        .select('*, subjects(name), challenge_questions(id)')
-        .inFilter('status', ['live', 'scheduled', 'closed', 'archived']);
-
-    if (subjectId != null) {
-      query = query.eq('subject_id', subjectId);
+    dynamic rows;
+    try {
+      var query = _sb
+          .from('leaderboard_challenges')
+          .select(
+            '*, subjects(name), challenge_questions(count), challenge_question_sets(*, challenge_questions(count)), challenge_attempts(count)',
+          )
+          .inFilter('status', ['live', 'scheduled', 'closed', 'archived']);
+      if (subjectId != null) {
+        query = query.eq('subject_id', subjectId);
+      }
+      rows = await query.order('created_at', ascending: false).timeout(AppTimeouts.query);
+    } on PostgrestException catch (_) {
+      var query = _sb
+          .from('leaderboard_challenges')
+          .select('*, subjects(name), challenge_questions(id)')
+          .inFilter('status', ['live', 'scheduled', 'closed', 'archived']);
+      if (subjectId != null) {
+        query = query.eq('subject_id', subjectId);
+      }
+      rows = await query.order('created_at', ascending: false).timeout(AppTimeouts.query);
     }
-
-    final rows = await query.order('created_at', ascending: false).timeout(AppTimeouts.query);
     final list = (rows as List)
         .map((r) => LeaderboardChallengeModel.fromJson(r as Map<String, dynamic>))
         .toList();

@@ -188,17 +188,18 @@ class LeaderboardChallengeModel {
         : json['set_title']?.toString();
 
     int attempts = (json['attempt_count'] as num?)?.toInt() ?? 0;
-    if (attempts == 0 && json['challenge_attempts'] != null) {
-      if (json['challenge_attempts'] is List) {
-        final list = json['challenge_attempts'] as List;
-        if (list.isNotEmpty && list.first is Map && list.first.containsKey('count')) {
-          attempts = (list.first['count'] as num?)?.toInt() ?? 0;
-        } else {
-          attempts = list.length;
-        }
-      } else if (json['challenge_attempts'] is Map && json['challenge_attempts'].containsKey('count')) {
-        attempts = (json['challenge_attempts']['count'] as num?)?.toInt() ?? 0;
-      }
+    if (attempts == 0) {
+      attempts = _extractEmbeddedCount(json['challenge_attempts']);
+    }
+
+    int qCount = (json['question_count'] as num?)?.toInt() ?? 0;
+    if (qCount == 0) {
+      qCount = _extractEmbeddedCount(json['challenge_questions']);
+    }
+    if (qCount == 0 && json['challenge_question_sets'] is Map) {
+      qCount = _extractEmbeddedCount(
+        json['challenge_question_sets']['challenge_questions'],
+      );
     }
 
     final rawPremium = json['is_premium'] ??
@@ -233,11 +234,28 @@ class LeaderboardChallengeModel {
       createdAt: json['created_at'] != null
           ? (DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now())
           : DateTime.now(),
-      questionCount: (json['question_count'] as num?)?.toInt() ?? 0,
+      questionCount: qCount,
       attemptCount: attempts,
       isPremium: isPrem,
       reviewPolicy: json['review_policy']?.toString() ?? 'on_completion',
     );
+  }
+
+  static int _extractEmbeddedCount(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is num) return raw.toInt();
+    if (raw is List) {
+      if (raw.isEmpty) return 0;
+      final first = raw.first;
+      if (first is Map && first.containsKey('count')) {
+        return (first['count'] as num?)?.toInt() ?? 0;
+      }
+      return raw.length;
+    }
+    if (raw is Map && raw.containsKey('count')) {
+      return (raw['count'] as num?)?.toInt() ?? 0;
+    }
+    return 0;
   }
 
   LeaderboardChallengeModel copyWith({

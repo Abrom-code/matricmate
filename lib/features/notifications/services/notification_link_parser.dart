@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:matricmate/features/notifications/services/notification_navigator.dart';
 import 'package:matricmate/features/personalization/utils/profile_actions_helper.dart';
+import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -46,15 +50,95 @@ class NotificationLink {
         lower.contains('help');
   }
 
+  static final RegExp _challengeUrlRegex = RegExp(
+    r'^(?:challenge:(?://)?|matricet://challenges?/|/challenges?/)([A-Za-z0-9_-]+)/?(?:\?.*)?$',
+    caseSensitive: false,
+  );
+
+  /// Extracts the challenge ID from links such as `challenge:<id>`,
+  /// `challenge://<id>`, `matricet://challenge/<id>`, or `/challenges/<id>`.
+  String? get challengeId {
+    final match = _challengeUrlRegex.firstMatch(url.trim());
+    final id = match?.group(1)?.trim();
+    return (id != null && id.isNotEmpty) ? id : null;
+  }
+
+  /// Whether this link navigates to an in-app challenge or the Challenges tab.
+  bool get isChallenge {
+    if (challengeId != null) return true;
+    final lower = url.trim().toLowerCase();
+    return lower == 'challenge' ||
+        lower == 'challenges' ||
+        lower == '/challenge' ||
+        lower == '/challenges' ||
+        lower == Routes.challengeHome ||
+        lower == 'matricet://challenge' ||
+        lower == 'matricet://challenges';
+  }
+
+  /// Whether this link navigates to the in-app Buy Premium screen.
+  bool get isPremiumUpgrade {
+    final lower = url.trim().toLowerCase();
+    return lower == '/premium' ||
+        lower == 'premium' ||
+        lower == 'pricing' ||
+        lower == '/pricing' ||
+        lower == '/activate' ||
+        lower == 'activate' ||
+        lower == '/activate-now' ||
+        lower == 'activate-now' ||
+        lower == '/activate-premium' ||
+        lower == 'activate-premium' ||
+        lower == 'matricet://premium' ||
+        lower == 'matricet://pricing' ||
+        lower == 'matricet://activate' ||
+        lower == 'matricet://activate-now' ||
+        lower == 'matricet://activate-premium';
+  }
+
   /// Context-aware label for prominent action buttons.
   String get actionButtonLabel {
     final cleanText = text.trim();
+    final lowerText = cleanText.toLowerCase();
+    final lowerUrl = url.trim().toLowerCase();
+    if (isPremiumUpgrade &&
+        (cleanText.isEmpty ||
+            lowerText == 'open link' ||
+            cleanText.startsWith('/') ||
+            lowerText == 'pricing' ||
+            lowerText == 'premium' ||
+            lowerText == 'activate' ||
+            lowerText == 'activate-now' ||
+            lowerText == 'activate-premium' ||
+            lowerText.startsWith('matricet://'))) {
+      return lowerUrl.contains('activate')
+          ? 'Activate Now'
+          : 'Activate Premium';
+    }
+    if (isChallenge &&
+        (cleanText.isEmpty ||
+            lowerText == 'open link' ||
+            cleanText.startsWith('/') ||
+            lowerText == 'challenge' ||
+            lowerText == 'challenges' ||
+            lowerText.startsWith('challenge:') ||
+            lowerText.startsWith('matricet://'))) {
+      return 'Open Challenge';
+    }
     if (cleanText.isNotEmpty &&
         cleanText.length <= 40 &&
         !cleanText.startsWith('http://') &&
         !cleanText.startsWith('https://') &&
-        cleanText.toLowerCase() != 'open link') {
+        lowerText != 'open link') {
       return cleanText;
+    }
+    if (isPremiumUpgrade) {
+      return lowerUrl.contains('activate')
+          ? 'Activate Now'
+          : 'Activate Premium';
+    }
+    if (isChallenge) {
+      return 'Open Challenge';
     }
     if (isPlayStore) {
       return 'Update App';
@@ -133,7 +217,7 @@ class NotificationLinkParser {
 
   // Markdown [text](url)
   static final RegExp _markdownLinkRegex = RegExp(
-    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|mailto:|tel:)[^\)\s]+)\)',
+    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|challenge:(?://)?|matricet://|/premium|/pricing|/activate(?:-now|-premium)?|/challenge(?:-home|s)?|pricing|premium|activate(?:-now|-premium)?|mailto:|tel:)[^\)\s]*)\)',
     caseSensitive: false,
   );
 
@@ -142,6 +226,10 @@ class NotificationLinkParser {
     r'(https?://[^\s<>"' "'" r'\]\)]+|(?<!@)(?:t\.me|telegram\.me)/[a-zA-Z0-9_+/]+|(?<![\w@])www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}[^\s<>"' "'" r'\]\)]*)',
     caseSensitive: false,
   );
+
+  static const String linkTokenPrefix = '\uE002L';
+  static const String linkTokenSuffix = '\uE003';
+  static final RegExp linkTokenRegex = RegExp(r'\uE002L(\d+)\uE003');
 
   // Inline formatting tags: [b], [i], [u]
   static final RegExp _inlineFormatRegex = RegExp(
@@ -154,6 +242,17 @@ class NotificationLinkParser {
   static String stripTags(String rawText) {
     if (rawText.isEmpty) return '';
     var text = rawText;
+
+    // 0. Normalize literal escapes and decode common HTML entities
+    text = text.replaceAll(r'\r\n', ' ').replaceAll(r'\n', ' ');
+    text = text
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&apos;', "'")
+        .replaceAll('&nbsp;', ' ');
 
     // 1. Replace [a...]content[/a] with content (or label if piped)
     text = text.replaceAllMapped(_bbcodeLinkRegex, (m) {
@@ -184,13 +283,41 @@ class NotificationLinkParser {
     text = text.replaceAll(RegExp(r'\\{1,2}[\[\]\(\)]'), '');
     text = text.replaceAll(r'$$', '').replaceAll(r'$', '');
 
-    // 6. Remove other BBCode tags like [b], [/b], [i], [u], [s], [bi], [sup], [sub], [h], [c=...], [h1]
-    text = text.replaceAll(RegExp(r'\[/?[a-zA-Z0-9]+(?:=[^\]]+)?\]'), '');
+    // 6. Remove BBCode tags including spaced/attributed tags ([b], [ b ], [c = red], [/color])
+    text = text.replaceAll(
+      RegExp(r'\[/?\s*[a-zA-Z0-9]+(?:\s*=[^\]]*)?\s*\]'),
+      '',
+    );
 
-    // 7. Remove HTML tags
+    // 7. Convert HTML breaks/paragraphs to spaces, then remove remaining HTML tags
+    text = text.replaceAll(
+      RegExp(r'<\s*(?:br\s*/?|/\s*p)\s*>', caseSensitive: false),
+      ' ',
+    );
     text = text.replaceAll(RegExp(r'</?[a-zA-Z]+(?:[^>]*?)>'), '');
 
-    // 8. Collapse whitespace
+    // 8. Strip Markdown formatting (**bold**, *italic*, ~~strike~~, # Heading, `code`)
+    text = text.replaceAllMapped(
+      RegExp(r'^[ \t]*#{1,6}[ \t]+', multiLine: true),
+      (_) => '',
+    );
+    text = text
+        .replaceAllMapped(RegExp(r'\*\*\*(.*?)\*\*\*', dotAll: true), (m) => m.group(1) ?? '')
+        .replaceAllMapped(RegExp(r'___(.*?)___', dotAll: true), (m) => m.group(1) ?? '')
+        .replaceAllMapped(RegExp(r'\*\*(.*?)\*\*', dotAll: true), (m) => m.group(1) ?? '')
+        .replaceAllMapped(RegExp(r'__(.*?)__', dotAll: true), (m) => m.group(1) ?? '')
+        .replaceAllMapped(RegExp(r'~~(.*?)~~', dotAll: true), (m) => m.group(1) ?? '')
+        .replaceAllMapped(
+          RegExp(r'(?<!\*)\*(?!\s|\*)([^\*\n]+?)(?<!\s|\*)\*(?!\*)'),
+          (m) => m.group(1) ?? '',
+        )
+        .replaceAllMapped(
+          RegExp(r'(?<![a-zA-Z0-9_\\])_(?!\s|_)([^_\n]+?)(?<!\s|_)_(?![a-zA-Z0-9_])'),
+          (m) => m.group(1) ?? '',
+        )
+        .replaceAllMapped(RegExp(r'`([^`\n]+?)`'), (m) => m.group(1) ?? '');
+
+    // 9. Collapse whitespace
     text = text.replaceAll(RegExp(r'[ \t]+'), ' ');
     return text.trim();
   }
@@ -282,13 +409,10 @@ class NotificationLinkParser {
     return all.isNotEmpty ? all.first : null;
   }
 
-  /// Parses text into styled and clickable segments.
-  static List<NotificationTextSegment> parseSegments(
+  static List<_ExplicitTagMatch> _collectNonOverlappingLinkMatches(
     String rawText, {
     Map<String, dynamic>? payload,
   }) {
-    if (rawText.isEmpty) return const [];
-
     final matches = <_ExplicitTagMatch>[];
 
     // 1. Collect BBCode [a] tags
@@ -348,6 +472,72 @@ class NotificationLinkParser {
         lastEnd = m.end;
       }
     }
+    return nonOverlapping;
+  }
+
+  /// Replaces explicit link tags and raw URLs with sentinels (`\uE002L<i>\uE003`)
+  /// so rich-text formatting wrapping links stays intact during full-tree parsing.
+  static (String text, List<NotificationLink> links) tokenizeLinks(
+    String rawText, {
+    Map<String, dynamic>? payload,
+  }) {
+    if (rawText.isEmpty) return ('', const []);
+
+    final nonOverlapping = _collectNonOverlappingLinkMatches(
+      rawText,
+      payload: payload,
+    );
+    final links = <NotificationLink>[];
+    final out = StringBuffer();
+    int cursor = 0;
+
+    void appendPlainChunk(String chunk) {
+      if (chunk.isEmpty) return;
+      final urlMatches = _rawUrlRegex.allMatches(chunk);
+      int chunkCursor = 0;
+      for (final m in urlMatches) {
+        if (m.start > chunkCursor) {
+          out.write(chunk.substring(chunkCursor, m.start));
+        }
+        final url = m.group(0)!;
+        final idx = links.length;
+        links.add(NotificationLink(text: url, url: url));
+        out.write('$linkTokenPrefix$idx$linkTokenSuffix');
+        chunkCursor = m.end;
+      }
+      if (chunkCursor < chunk.length) {
+        out.write(chunk.substring(chunkCursor));
+      }
+    }
+
+    for (final tag in nonOverlapping) {
+      if (tag.start > cursor) {
+        appendPlainChunk(rawText.substring(cursor, tag.start));
+      }
+      final idx = links.length;
+      links.add(NotificationLink(text: tag.displayText, url: tag.targetUrl));
+      out.write('$linkTokenPrefix$idx$linkTokenSuffix');
+      cursor = tag.end;
+    }
+
+    if (cursor < rawText.length) {
+      appendPlainChunk(rawText.substring(cursor));
+    }
+
+    return (out.toString(), links);
+  }
+
+  /// Parses text into styled and clickable segments.
+  static List<NotificationTextSegment> parseSegments(
+    String rawText, {
+    Map<String, dynamic>? payload,
+  }) {
+    if (rawText.isEmpty) return const [];
+
+    final nonOverlapping = _collectNonOverlappingLinkMatches(
+      rawText,
+      payload: payload,
+    );
 
     // Build segment list
     final segments = <NotificationTextSegment>[];
@@ -428,17 +618,37 @@ class NotificationLinkParser {
   ) {
     if (text.isEmpty) return;
 
-    // If text contains complex BBCode or LaTeX, do NOT split with regex so RichTextParser
-    // can process the complete tree with nested tags, colors, sizes, and math intact.
+    // If text contains complex/nested BBCode, HTML, Markdown, or LaTeX, do NOT split
+    // with simple [b]/[i]/[u] regex so RichTextParser processes the full tag tree cleanly.
     final lower = text.toLowerCase();
     if (lower.contains('[c=') ||
+        lower.contains('[c ') ||
         lower.contains('[color=') ||
+        lower.contains('[color ') ||
         lower.contains('[size=') ||
+        lower.contains('[size ') ||
         lower.contains('[s=') ||
         lower.contains('[bg=') ||
-        lower.contains('[h1]') ||
-        lower.contains('[h2]') ||
-        lower.contains('[h3]') ||
+        lower.contains('[bg ') ||
+        lower.contains('[background=') ||
+        lower.contains('[highlight=') ||
+        lower.contains('[h') ||
+        lower.contains('[s]') ||
+        lower.contains('[strike]') ||
+        lower.contains('[del]') ||
+        lower.contains('[bi]') ||
+        lower.contains('[sup]') ||
+        lower.contains('[sub]') ||
+        lower.contains('[code]') ||
+        lower.contains('[mono]') ||
+        lower.contains('[bold]') ||
+        lower.contains('[italic]') ||
+        lower.contains('[underline]') ||
+        text.contains('<') ||
+        text.contains('**') ||
+        text.contains('__') ||
+        text.contains('~~') ||
+        text.contains('`') ||
         text.contains(r'$') ||
         text.contains(r'\')) {
       out.add(NotificationTextSegment(text: text));
@@ -449,6 +659,16 @@ class NotificationLinkParser {
     if (formatMatches.isEmpty) {
       out.add(NotificationTextSegment(text: text));
       return;
+    }
+
+    // If any matched tag encloses another open tag of the same family, defer to RichTextParser
+    for (final m in formatMatches) {
+      final tag = (m.group(1) ?? '').toLowerCase();
+      final content = (m.group(2) ?? '').toLowerCase();
+      if (content.contains('[$tag]')) {
+        out.add(NotificationTextSegment(text: text));
+        return;
+      }
     }
 
     int cursor = 0;
@@ -558,16 +778,26 @@ class NotificationLinkParser {
     return NotificationLink(text: trimmedInner, url: trimmedInner);
   }
 
-  /// Checks if string has URL characteristics.
+  /// Checks if string has URL or known in-app link characteristics.
   static bool _isLikelyUrl(String s) {
     final clean = s.trim().toLowerCase();
     if (clean.startsWith('http://') ||
         clean.startsWith('https://') ||
         clean.startsWith('t.me/') ||
         clean.startsWith('tg://') ||
+        clean.startsWith('challenge:') ||
+        clean.startsWith('matricet://') ||
         clean.startsWith('www.') ||
         clean.startsWith('mailto:') ||
-        clean.startsWith('tel:')) {
+        clean.startsWith('tel:') ||
+        (clean.startsWith('/') && !clean.startsWith('//')) ||
+        clean == 'challenge' ||
+        clean == 'challenges' ||
+        clean == 'pricing' ||
+        clean == 'premium' ||
+        clean == 'activate' ||
+        clean == 'activate-now' ||
+        clean == 'activate-premium') {
       return true;
     }
     // Match common domain patterns e.g. matricmate.com or example.org/test
@@ -576,12 +806,30 @@ class NotificationLinkParser {
     ).hasMatch(clean);
   }
 
-  /// Launches the link using native Telegram handler, in-app navigation, or external browser.
+  /// Launches the link using in-app navigation, native Telegram handler, or external browser.
   static Future<void> launchLink(String rawUrl) async {
     final clean = rawUrl.trim();
     if (clean.isEmpty) return;
 
-    // 1. Telegram links or handles: native app first, web browser fallback
+    final parsedLink = NotificationLink(text: '', url: clean);
+
+    // 1. In-app Buy Premium links ('/premium', 'pricing', 'matricet://premium', etc.)
+    if (parsedLink.isPremiumUpgrade) {
+      Get.toNamed(Routes.premium);
+      return;
+    }
+
+    // 2. In-app Challenge links ('challenge:<id>', 'matricet://challenge/<id>', '/challenge-home', etc.)
+    if (parsedLink.isChallenge) {
+      await NotificationTestOpener.open({
+        'type': 'challenge',
+        if (parsedLink.challengeId != null)
+          'challenge_id': parsedLink.challengeId,
+      });
+      return;
+    }
+
+    // 3. Telegram links or handles: native app first, web browser fallback
     final lower = clean.toLowerCase();
     final isTelegram = lower.startsWith('tg://') ||
         lower.startsWith('t.me/') ||

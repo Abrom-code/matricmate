@@ -2,14 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:matricmate/common/widgets/appbar/modern_appbar.dart';
+import 'package:matricmate/common/widgets/appbar/reactive_refresh_button.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/features/challenges/constants/challenge_colors.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
 import 'package:matricmate/features/challenges/screens/challenge_archive_screen.dart';
-import 'package:matricmate/features/challenges/screens/widgets/available_challenge_card.dart';
 import 'package:matricmate/features/challenges/screens/widgets/challenge_empty_states.dart';
 import 'package:matricmate/features/challenges/screens/widgets/challenge_subject_nav_card.dart';
-import 'package:matricmate/features/challenges/screens/widgets/completed_challenge_card.dart';
+import 'package:matricmate/features/challenges/screens/widgets/unified_challenge_card.dart';
+import 'package:matricmate/features/challenges/utils/challenge_subject_helper.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/constants/sizes.dart';
@@ -17,44 +18,36 @@ import 'package:matricmate/utils/helpers/challenge_access_helper.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
 
 class ChallengeHomeScreen extends StatefulWidget {
-  const ChallengeHomeScreen({super.key});
+  const ChallengeHomeScreen({super.key, this.controllerOverride});
+
+  /// Optional test hook for injecting a fake or pre-seeded controller.
+  final ChallengeHomeController? controllerOverride;
 
   @override
   State<ChallengeHomeScreen> createState() => _ChallengeHomeScreenState();
 }
 
-class _ChallengeHomeScreenState extends State<ChallengeHomeScreen>
-    with SingleTickerProviderStateMixin {
+class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
   late final ChallengeHomeController _ctrl;
-  late final TabController _tabCtrl;
-  Worker? _tabWorker;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = Get.put(ChallengeHomeController());
-    _tabCtrl = TabController(
-      length: 2,
-      vsync: this,
-      initialIndex: _ctrl.selectedTabIndex.value.clamp(0, 1),
-    );
-    _tabCtrl.addListener(() {
-      if (!_tabCtrl.indexIsChanging) {
-        _ctrl.selectedTabIndex.value = _tabCtrl.index;
-      }
-    });
-    _tabWorker = ever(_ctrl.selectedTabIndex, (idx) {
-      if (_tabCtrl.index != idx && idx >= 0 && idx < _tabCtrl.length) {
-        _tabCtrl.animateTo(idx);
-      }
-    });
+    _ctrl = widget.controllerOverride ?? Get.put(ChallengeHomeController());
   }
 
-  @override
-  void dispose() {
-    _tabWorker?.dispose();
-    _tabCtrl.dispose();
-    super.dispose();
+  Future<void> _openSubjectArchive({
+    int? subjectId,
+    String? subjectTitle,
+  }) async {
+    await Get.to(
+      () => ChallengeArchiveScreen(
+        subjectId: subjectId,
+        subjectTitle: subjectTitle,
+      ),
+    );
+    _ctrl.refreshDownloadStates();
+    _ctrl.refreshAttemptStates();
   }
 
   @override
@@ -77,66 +70,63 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen>
           );
         }),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 14),
-            child: Center(
-              child: Tooltip(
-                message: 'Period Standings',
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    onTap: () => ChallengeAccessHelper.openLeaderboard(),
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
+          Center(
+            child: Tooltip(
+              message: 'Period Standings',
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: () => ChallengeAccessHelper.openLeaderboard(),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppColors.white.withValues(alpha: 0.30),
+                        width: 1,
                       ),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            const Color(0xFF0F766E).withValues(alpha: 0.45),
-                            const Color(0xFF14B8A6).withValues(alpha: 0.25),
-                          ],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.leaderboard_rounded,
+                          size: 14,
+                          color: Colors.white,
                         ),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: const Color(0xFF2DD4BF).withValues(alpha: 0.45),
-                          width: 1,
+                        SizedBox(width: 5),
+                        Text(
+                          'Standings',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.2,
+                          ),
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF0D9488).withValues(alpha: 0.25),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.leaderboard_rounded,
-                            size: 15,
-                            color: Color(0xFF2DD4BF),
-                          ),
-                          SizedBox(width: 5),
-                          Text(
-                            'Standings',
-                            style: TextStyle(
-                              color: Color(0xFFF0FDFA),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.2,
-                            ),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Obx(
+              () => ReactiveRefreshButton(
+                isRefreshing: _ctrl.isRefreshing.value,
+                onRefresh: () =>
+                    _ctrl.loadAllChallenges(showLoading: false, isManual: true),
+                tooltip: 'Refresh challenges',
+                color: Colors.white,
+                backgroundColor: AppColors.white.withValues(alpha: 0.16),
               ),
             ),
           ),
@@ -148,366 +138,259 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen>
           return const AppCircularLoading(title: 'Loading challenges...');
         }
 
-        return Column(
-          children: [
-            // ── TabBar ────────────────────────────────────────────────
-            Container(
-              decoration: BoxDecoration(
-                color: dark ? AppColors.darkCard : AppColors.white,
-                border: Border(
-                  bottom: BorderSide(
-                    color: dark ? AppColors.darkBorder : AppColors.borderPrimary,
-                  ),
-                ),
-              ),
-              child: TabBar(
-                controller: _tabCtrl,
-                isScrollable: false,
-                labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                labelColor: AppColors.primary,
-                unselectedLabelColor:
-                    dark ? Colors.white60 : AppColors.textSecondary,
-                indicatorColor: AppColors.primary,
-                indicatorWeight: 3,
-                labelStyle: const TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12.5,
-                ),
-                unselectedLabelStyle: const TextStyle(
-                  fontWeight: FontWeight.w500,
-                  fontSize: 12.5,
-                ),
-                tabs: [
-                  Tab(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text('Available'),
-                        if (_ctrl.hasLiveChallenges) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: ChallengeColors.live,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Text(
-                              'LIVE',
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ] else if (_ctrl.availableChallenges.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '${_ctrl.availableChallenges.length}',
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+        final activeRounds = _ctrl.availableChallenges;
+        final subjects = _ctrl.filterSubjects;
+        final allCount = _ctrl.allChallenges.length;
+        final hasAny = allCount > 0;
+
+        if (_ctrl.isOffline.value && !hasAny) {
+          return RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: () =>
+                _ctrl.loadAllChallenges(showLoading: false, isManual: true),
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: ChallengeOfflineState(
+                      dark: dark,
+                      rxRefreshing: _ctrl.isRefreshing,
+                      onRefresh: () => _ctrl.loadAllChallenges(
+                        showLoading: false,
+                        isManual: true,
+                      ),
                     ),
                   ),
-                  const Tab(text: 'Completed'),
-                ],
+                ),
               ),
             ),
+          );
+        }
 
-            // ── Tab Views ─────────────────────────────────────────────
-            Expanded(
-              child: TabBarView(
-                controller: _tabCtrl,
+        return RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: () =>
+              _ctrl.loadAllChallenges(showLoading: false, isManual: true),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              AppSizes.md,
+              AppSizes.md,
+              AppSizes.md,
+              MediaQuery.paddingOf(context).bottom + 96,
+            ),
+            children: [
+              if (_ctrl.isOffline.value && hasAny) ...[
+                _OfflineBanner(count: allCount),
+                const SizedBox(height: AppSizes.spaceBtwItems),
+              ],
+
+              // ── 1. Live & Scheduled Challenges ──────────────────────
+              if (activeRounds.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                ...activeRounds.map((challenge) {
+                  return Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: AppSizes.spaceBtwItems,
+                    ),
+                    child: UnifiedChallengeCard(
+                      key: ValueKey('challenge_card_${challenge.id}'),
+                      challenge: challenge,
+                      ctrl: _ctrl,
+                      dark: dark,
+                    ),
+                  );
+                }),
+              ] else ...[
+                _NoActiveRoundsBanner(dark: dark),
+                const SizedBox(height: AppSizes.spaceBtwItems),
+              ],
+
+              Divider(
+                height: 24,
+                color: dark ? AppColors.darkBorder : AppColors.borderPrimary,
+              ),
+              const SizedBox(height: 4),
+
+              // ── 2. All + Subject Lists ──────────────────────────────
+              Row(
                 children: [
-                  // Tab 1: Available Challenges
-                  RefreshIndicator(
-                    color: AppColors.primary,
-                    onRefresh: () => _ctrl.loadAllChallenges(isManual: true),
-                    child: _ctrl.isOffline.value && _ctrl.availableChallenges.isEmpty
-                        ? LayoutBuilder(
-                            builder: (context, constraints) => SingleChildScrollView(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: constraints.maxHeight,
-                                ),
-                                child: Center(
-                                  child: ChallengeOfflineState(
-                                    dark: dark,
-                                    rxRefreshing: _ctrl.isRefreshing,
-                                    onRefresh: () => _ctrl.loadAllChallenges(
-                                      showLoading: false,
-                                      isManual: true,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                        : _ctrl.availableChallenges.isEmpty
-                            ? LayoutBuilder(
-                                builder: (context, constraints) =>
-                                    SingleChildScrollView(
-                                  physics:
-                                      const AlwaysScrollableScrollPhysics(),
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      minHeight: constraints.maxHeight,
-                                    ),
-                                    child: Center(
-                                      child: ChallengeEmptyState(
-                                        title: 'No available rounds currently',
-                                        subtitle:
-                                            'Upcoming challenges will appear here before they open.',
-                                        dark: dark,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : ListView.separated(
-                                padding: EdgeInsets.fromLTRB(
-                                  AppSizes.md,
-                                  AppSizes.md,
-                                  AppSizes.md,
-                                  MediaQuery.paddingOf(context).bottom + 90,
-                                ),
-                                itemCount: _ctrl.availableChallenges.length,
-                                separatorBuilder: (_, __) =>
-                                    const SizedBox(height: AppSizes.spaceBtwItems),
-                                itemBuilder: (context, index) {
-                                  final challenge =
-                                      _ctrl.availableChallenges[index];
-                                  return AvailableChallengeCard(
-                                    challenge: challenge,
-                                    ctrl: _ctrl,
-                                    dark: dark,
-                                  );
-                                },
-                              ),
+                  const Icon(
+                    Iconsax.book_1_copy,
+                    size: 15,
+                    color: ChallengeColors.accent,
                   ),
-
-                  // Tab 2: Completed / Past Challenges
-                  RefreshIndicator(
-                    color: AppColors.primary,
-                    onRefresh: () => _ctrl.loadAllChallenges(isManual: true),
-                    child: _ctrl.completedChallenges.isEmpty
-                        ? LayoutBuilder(
-                            builder: (context, constraints) =>
-                                SingleChildScrollView(
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: constraints.maxHeight,
-                                ),
-                                child: Center(
-                                  child: _ctrl.isOffline.value
-                                      ? ChallengeOfflineState(
-                                          dark: dark,
-                                          rxRefreshing: _ctrl.isRefreshing,
-                                          onRefresh: () => _ctrl.loadAllChallenges(
-                                            showLoading: false,
-                                            isManual: true,
-                                          ),
-                                        )
-                                      : ChallengeEmptyState(
-                                          title: 'No completed challenges yet',
-                                          subtitle:
-                                              'Once live challenges end, you can review and practice them here.',
-                                          dark: dark,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          )
-                        : ListView(
-                            padding: EdgeInsets.fromLTRB(
-                              AppSizes.md,
-                              AppSizes.md,
-                              AppSizes.md,
-                              MediaQuery.paddingOf(context).bottom + 90,
-                            ),
-                            children: [
-                              // ── 1. Top Section: Recent 3 Completed Rounds ──
-                              if (_ctrl.recentCompletedChallenges.isNotEmpty) ...[
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Iconsax.clock_copy,
-                                      size: 15,
-                                      color: AppColors.primary,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      _ctrl.isOffline.value
-                                          ? 'Downloaded Challenge'
-                                          : 'Recent Challenge',
-                                      style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 7,
-                                        vertical: 2.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.primary.withValues(
-                                          alpha: 0.1,
-                                        ),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: const Text(
-                                        'Latest',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppColors.primary,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 10),
-
-                                // Recent Card
-                                ..._ctrl.recentCompletedChallenges.map((
-                                  challenge,
-                                ) {
-                                  return Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: AppSizes.spaceBtwItems,
-                                    ),
-                                    child: CompletedChallengeCard(
-                                      challenge: challenge,
-                                      ctrl: _ctrl,
-                                      dark: dark,
-                                    ),
-                                  );
-                                }),
-
-                                const SizedBox(height: AppSizes.sm),
-                                Divider(
-                                  color: dark
-                                      ? AppColors.darkBorder
-                                      : AppColors.borderPrimary,
-                                ),
-                                const SizedBox(height: AppSizes.md),
-                              ],
-
-                              // ── 2. Next Section: Subjects List ───────
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Iconsax.book_1_copy,
-                                    size: 15,
-                                    color: ChallengeColors.accent,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  const Text(
-                                    'Browse by Subject',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  Text(
-                                    'All + ${_ctrl.studentSubjects.length} subjects',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: dark
-                                          ? Colors.white60
-                                          : AppColors.textSecondary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-
-                              // "All Subjects" Navigation Card
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: ChallengeSubjectNavCard(
-                                  customTitle: 'All Subjects',
-                                  customIcon: Iconsax.category_copy,
-                                  customAccentColor: ChallengeColors.accent,
-                                  challengeCount:
-                                      _ctrl.availableChallenges.length +
-                                          _ctrl.completedChallenges.length,
-                                  dark: dark,
-                                  isOffline: _ctrl.isOffline.value,
-                                  onTap: () async {
-                                    await Get.to(
-                                      () => const ChallengeArchiveScreen(
-                                        subjectId: null,
-                                        subjectTitle: 'All Subjects',
-                                      ),
-                                    );
-                                    _ctrl.refreshDownloadStates();
-                                    _ctrl.refreshAttemptStates();
-                                  },
-                                ),
-                              ),
-
-                              // Subject Navigation Cards
-                              ..._ctrl.studentSubjects.map((subj) {
-                                final count = _ctrl.availableChallenges
-                                        .where((c) => c.subjectId == subj.id)
-                                        .length +
-                                    _ctrl.completedChallenges
-                                        .where((c) => c.subjectId == subj.id)
-                                        .length;
-
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: ChallengeSubjectNavCard(
-                                    subject: subj,
-                                    challengeCount: count,
-                                    dark: dark,
-                                    isOffline: _ctrl.isOffline.value,
-                                    onTap: () async {
-                                      await Get.to(
-                                        () => ChallengeArchiveScreen(
-                                          subjectId: subj.id,
-                                          subjectTitle: subj.name,
-                                        ),
-                                      );
-                                      _ctrl.refreshDownloadStates();
-                                      _ctrl.refreshAttemptStates();
-                                    },
-                                  ),
-                                );
-                              }),
-                            ],
-                          ),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Browse by Subject',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'All + ${subjects.length} subjects',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: dark ? Colors.white60 : AppColors.textSecondary,
+                      ),
+                    ),
                   ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 12),
+
+              // "All" Card
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: ChallengeSubjectNavCard(
+                  key: const Key('subject_nav_all'),
+                  customTitle: 'All',
+                  customIcon: Iconsax.category_copy,
+                  customAccentColor: AppColors.primary,
+                  challengeCount: allCount,
+                  dark: dark,
+                  isOffline: _ctrl.isOffline.value,
+                  onTap: () => _openSubjectArchive(
+                    subjectId: null,
+                    subjectTitle: 'All Challenges',
+                  ),
+                ),
+              ),
+
+              // Subject Cards
+              ...subjects.map((subj) {
+                final visual = ChallengeSubjectHelper.forSubject(subj.name);
+                final count = _ctrl.countForSubject(subj.id);
+
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: ChallengeSubjectNavCard(
+                    key: Key('subject_nav_${subj.id}'),
+                    subject: subj,
+                    customIcon: visual.icon,
+                    customAccentColor: visual.color,
+                    challengeCount: count,
+                    dark: dark,
+                    isOffline: _ctrl.isOffline.value,
+                    onTap: () => _openSubjectArchive(
+                      subjectId: subj.id,
+                      subjectTitle: ChallengeSubjectHelper.displaySubjectName(
+                        subj.name,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
         );
       }),
+    );
+  }
+}
+
+class _NoActiveRoundsBanner extends StatelessWidget {
+  const _NoActiveRoundsBanner({required this.dark});
+
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      decoration: BoxDecoration(
+        color: dark ? AppColors.darkCard : AppColors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: dark ? AppColors.darkBorder : AppColors.borderPrimary,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: dark ? 0.18 : 0.10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              Iconsax.cup_copy,
+              size: 20,
+              color: AppColors.primary,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'No live or scheduled rounds right now',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: dark ? Colors.white : AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Open All or choose a subject below to browse challenges.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: dark ? Colors.white60 : AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OfflineBanner extends StatelessWidget {
+  const _OfflineBanner({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.5),
+      decoration: BoxDecoration(
+        color: Colors.amber.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.wifi_off_rounded, size: 16, color: Colors.amber),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Offline mode: Showing $count cached or downloaded challenge(s).',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.amber,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

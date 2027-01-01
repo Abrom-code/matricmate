@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_archive_controller.dart';
+import 'package:matricmate/features/challenges/utils/challenge_subject_helper.dart';
 import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/constants/sizes.dart';
@@ -9,20 +10,29 @@ import 'package:matricmate/utils/constants/sizes.dart';
 class ChallengeSubjectFilterBar extends StatelessWidget {
   const ChallengeSubjectFilterBar({
     super.key,
-    required this.ctrl,
+    this.ctrl,
     required this.dark,
     required this.subjects,
+    this.selectedSubjectId,
+    this.totalCount,
+    this.countForSubject,
+    this.onSelectSubject,
   });
 
-  final ChallengeArchiveController ctrl;
+  final ChallengeArchiveController? ctrl;
   final bool dark;
   final List<SubjectModel> subjects;
+  final int? selectedSubjectId;
+  final int? totalCount;
+  final int Function(int? subjectId)? countForSubject;
+  final ValueChanged<int?>? onSelectSubject;
 
   @override
   Widget build(BuildContext context) {
     if (subjects.isEmpty) return const SizedBox.shrink();
 
     return Container(
+      key: const Key('challenges_subject_filter_bar'),
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
@@ -38,43 +48,60 @@ class ChallengeSubjectFilterBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: AppSizes.md),
-        child: Obx(() {
-          final selectedId = ctrl.selectedSubjectId.value;
-
-          return Row(
-            children: [
-              // "All" Chip
-              _buildSubjectChip(
-                title: 'All',
-                count: ctrl.challenges.length,
-                isSelected: selectedId == null,
-                icon: Iconsax.category_copy,
-                dark: dark,
-                onTap: () => ctrl.selectSubject(null),
+        child: ctrl != null
+            ? Obx(() => _buildChipsRow(
+                  selectedId: ctrl!.selectedSubjectId.value,
+                  allCount: ctrl!.challenges.length,
+                  getCount: ctrl!.countForSubject,
+                  onSelect: ctrl!.selectSubject,
+                ))
+            : _buildChipsRow(
+                selectedId: selectedSubjectId,
+                allCount: totalCount ?? 0,
+                getCount: countForSubject ?? (_) => 0,
+                onSelect: onSelectSubject ?? (_) {},
               ),
-              const SizedBox(width: 8),
+      ),
+    );
+  }
 
-              // Individual Subject Chips
-              ...subjects.map((subj) {
-                final isSel = selectedId == subj.id;
-                final count = ctrl.countForSubject(subj.id);
+  Widget _buildChipsRow({
+    required int? selectedId,
+    required int allCount,
+    required int Function(int? subjectId) getCount,
+    required ValueChanged<int?> onSelect,
+  }) {
+    return Row(
+      children: [
+        // "All" Chip
+        _buildSubjectChip(
+          title: 'All',
+          count: allCount,
+          isSelected: selectedId == null,
+          icon: Iconsax.category_copy,
+          dark: dark,
+          onTap: () => onSelect(null),
+        ),
+        const SizedBox(width: 10),
 
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: _buildSubjectChip(
-                    title: subj.name,
-                    count: count,
-                    isSelected: isSel,
-                    icon: Iconsax.book_copy,
-                    dark: dark,
-                    onTap: () => ctrl.selectSubject(subj.id),
-                  ),
-                );
-              }),
-            ],
+        // Individual Subject Chips
+        ...subjects.map((subj) {
+          final isSel = selectedId == subj.id;
+          final count = getCount(subj.id);
+
+          return Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: _buildSubjectChip(
+              title: ChallengeSubjectHelper.displaySubjectName(subj.name),
+              count: count,
+              isSelected: isSel,
+              icon: Iconsax.book_copy,
+              dark: dark,
+              onTap: () => onSelect(subj.id),
+            ),
           );
         }),
-      ),
+      ],
     );
   }
 
@@ -139,7 +166,8 @@ class ChallengeSubjectFilterBar extends StatelessWidget {
               if (count > 0) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                   decoration: BoxDecoration(
                     color: isSelected
                         ? Colors.white.withValues(alpha: 0.25)

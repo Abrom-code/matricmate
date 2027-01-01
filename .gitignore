@@ -1,6 +1,7 @@
 # ------------------------------
 # Flutter / Dart / Pub related
 # ------------------------------
+docsss/
 .dart_tool/
 .flutter-plugins
 .flutter-plugins-dependencies

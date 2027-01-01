@@ -162,6 +162,64 @@ Check [a]https://t.me/matric_et[/a] for full explanation!
       expect(find.textContaining('Read carefully'), findsWidgets);
       expect(find.textContaining('Large Heading'), findsWidgets);
     });
+
+    testWidgets(
+        'preserves formatting tags wrapping links and nested colored bold text',
+        (tester) async {
+      final tapped = <String>[];
+      const text =
+          '[c=red][b]Alert:[/b] [a href="challenge:c-99"]Open Challenge[/a][/c]\n'
+          '[ color = blue ]Read [a href="https://t.me/matric_et"][b]Telegram[/b][/a] now[/ color ]';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NotificationBodyText(
+              text: text,
+              onLinkTap: tapped.add,
+            ),
+          ),
+        ),
+      );
+
+      final rich = tester.widget<RichText>(find.byType(RichText).last);
+      final plain = rich.text.toPlainText();
+
+      // Raw tag brackets must not appear literally
+      expect(plain, isNot(contains('[c=')));
+      expect(plain, isNot(contains('[/c]')));
+      expect(plain, isNot(contains('[ color')));
+      expect(plain, isNot(contains('[b]')));
+
+      // Nested [b] inside [c=red] must preserve red color
+      Color? alertColor;
+      Color? blueColor;
+      final leafRecognizers = <String, TapGestureRecognizer>{};
+      (rich.text as TextSpan).visitChildren((child) {
+        if (child is TextSpan) {
+          if (child.text == 'Alert:') {
+            alertColor = child.style?.color;
+          }
+          if (child.text != null && child.text!.contains('Read ')) {
+            blueColor = child.style?.color;
+          }
+          if (child.recognizer is TapGestureRecognizer && child.text != null) {
+            leafRecognizers[child.text!] =
+                child.recognizer! as TapGestureRecognizer;
+          }
+        }
+        return true;
+      });
+
+      expect(alertColor, equals(const Color(0xFFEF4444)));
+      expect(blueColor, equals(const Color(0xFF3B82F6)));
+      expect(leafRecognizers.containsKey('Open Challenge'), isTrue);
+      expect(leafRecognizers.containsKey('Telegram'), isTrue);
+
+      leafRecognizers['Open Challenge']!.onTap?.call();
+      leafRecognizers['Telegram']!.onTap?.call();
+      expect(tapped, equals(['challenge:c-99', 'https://t.me/matric_et']));
+    });
   });
 }
 

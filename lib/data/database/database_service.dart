@@ -24,7 +24,7 @@ class DatabaseService extends GetxController {
 
     return await openDatabase(
       databasePath,
-      version: 23,
+      version: 24,
       onCreate: (db, version) async {
         await DBschema.create(db);
       },
@@ -336,8 +336,20 @@ class DatabaseService extends GetxController {
             );
           } catch (_) {}
         }
+        if (oldVersion < 24) {
+          try {
+            await db.execute(
+              'ALTER TABLE notifications ADD COLUMN target_status TEXT',
+            );
+          } catch (_) {}
+        }
       },
       onOpen: (db) async {
+        try {
+          await db.execute(
+            'ALTER TABLE notifications ADD COLUMN target_status TEXT',
+          );
+        } catch (_) {}
         try {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS local_challenge_sets (
@@ -915,10 +927,29 @@ class DatabaseService extends GetxController {
         await txn.delete('chapters');
         await txn.delete('subjects');
         await txn.delete('user');
+        await _clearTipsAndNewsTables(txn);
       });
     } catch (e) {
       rethrow;
     }
+  }
+
+  Future<void> _clearTipsAndNewsTables(DatabaseExecutor txn) async {
+    await txn.delete('tips_and_news');
+    await txn.delete('tips_news_reads');
+    await txn.delete('tips_news_user_pins');
+    await txn.delete('tips_news_deletions');
+  }
+
+  /// Clears user-scoped Tips & News cache, reads, pins, and deletion tombstones
+  /// on logout so another account signing in on the same device fetches cleanly.
+  Future<void> clearTipsAndNewsData() async {
+    try {
+      final db = await instance.database;
+      await db.transaction((txn) async {
+        await _clearTipsAndNewsTables(txn);
+      });
+    } catch (_) {}
   }
 
   Future<void> insetData(String table, Map<String, dynamic> value) async {
@@ -1106,6 +1137,26 @@ class DatabaseService extends GetxController {
       whereArgs: [...ids, ...ids],
       orderBy: 'order_index ASC',
     );
+  }
+
+  Future<Map<String, int>> getDownloadedChallengeQuestionCounts() async {
+    final db = await database;
+    try {
+      final rows = await db.rawQuery(
+        'SELECT set_id, COUNT(*) AS cnt FROM local_challenge_questions GROUP BY set_id',
+      );
+      final counts = <String, int>{};
+      for (final r in rows) {
+        final sid = r['set_id']?.toString() ?? '';
+        final cnt = (r['cnt'] as num?)?.toInt() ?? 0;
+        if (sid.isNotEmpty && cnt > 0) {
+          counts[sid] = cnt;
+        }
+      }
+      return counts;
+    } catch (_) {
+      return {};
+    }
   }
 
   Future<bool> isChallengeDownloaded(String challengeId, {String? setId}) async {
@@ -1327,86 +1378,109 @@ class DatabaseService extends GetxController {
   // ── Tips & News Helpers ───────────────────────────────────────────────────
 
   /// Upserts remote tips and news items into local SQLite cache.
-  /// Uses ON CONFLICT to update metadata while preserving existing local is_read status.
+  /// Preserves existing local `is_read` status without relying on SQLite >= 3.24 UPSERT syntax.
   /// Skips any items deleted locally by the user so remote sync never re-inserts them.
-  Future<void> saveTipsAndNews(List<Map<String, dynamic>> items) async {
+  Future<void> saveTipsAndNews(
+    List<Map<String, dynamic>> items, {
+    bool pruneMissing = false,
+  }) async {
     if (items.isEmpty) return;
     final db = await database;
-    try {
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS tips_and_news (
-          id INTEGER PRIMARY KEY,
-          title TEXT NOT NULL,
-          content TEXT NOT NULL,
-          category TEXT NOT NULL,
-          image_url TEXT,
-          author TEXT,
-          audience TEXT,
-          is_pinned INTEGER DEFAULT 0,
-          created_at TEXT NOT NULL,
-          is_read INTEGER DEFAULT 0
-        )
-      ''');
-      await db.execute('''
-        CREATE TABLE IF NOT EXISTS tips_news_deletions (
-          item_id INTEGER PRIMARY KEY,
-          deleted_at TEXT NOT NULL
-        )
-      ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_and_news (
+        id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        category TEXT NOT NULL,
+        image_url TEXT,
+        author TEXT,
+        audience TEXT,
+        is_pinned INTEGER DEFAULT 0,
+        created_at TEXT NOT NULL,
+        is_read INTEGER DEFAULT 0
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_news_deletions (
+        item_id INTEGER PRIMARY KEY,
+        deleted_at TEXT NOT NULL
+      )
+    ''');
 
-      final deletedRows = await db.query('tips_news_deletions', columns: ['item_id']);
-      final deletedSet = deletedRows
-          .map((r) => (r['item_id'] as num?)?.toInt())
-          .whereType<int>()
-          .toSet();
+    final deletedRows = await db.query(
+      'tips_news_deletions',
+      columns: ['item_id'],
+    );
+    final deletedSet = deletedRows
+        .map((r) => (r['item_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet();
 
-      await db.transaction((txn) async {
-        final batch = txn.batch();
-        for (final item in items) {
-          final rawId = (item['id'] as num?)?.toInt();
-          if (rawId == null || deletedSet.contains(rawId)) {
-            continue; // Skip items previously deleted by the user!
-          }
+    final existingRows = await db.query(
+      'tips_and_news',
+      columns: ['id', 'is_read'],
+    );
+    final localReadSet = <int>{};
+    for (final row in existingRows) {
+      final id = (row['id'] as num?)?.toInt();
+      final isRead = (row['is_read'] as num?)?.toInt() == 1;
+      if (id != null && isRead) {
+        localReadSet.add(id);
+      }
+    }
 
-          batch.rawInsert(
-            '''
-            INSERT INTO tips_and_news (
-              id, title, content, category, image_url, author, audience, is_pinned, created_at, is_read
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-              title = excluded.title,
-              content = excluded.content,
-              category = excluded.category,
-              image_url = excluded.image_url,
-              author = excluded.author,
-              audience = excluded.audience,
-              is_pinned = excluded.is_pinned,
-              created_at = excluded.created_at
-            ''',
-            [
-              rawId,
-              item['title'] ?? '',
-              item['content'] ?? '',
-              item['category'] ?? 'news',
-              item['image_url'],
-              item['author'] ?? 'MatricMate Team',
-              item['audience'] ?? 'both',
-              (item['is_pinned'] == true || item['is_pinned'] == 1) ? 1 : 0,
-              item['created_at']?.toString() ?? DateTime.now().toIso8601String(),
-              (item['is_read'] == true || item['is_read'] == 1) ? 1 : 0,
-            ],
-          );
+    final remoteIds = <int>{};
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final item in items) {
+        final rawId = (item['id'] as num?)?.toInt();
+        if (rawId == null) continue;
+        remoteIds.add(rawId);
+        if (deletedSet.contains(rawId)) {
+          continue; // Skip items previously deleted by the user!
         }
-        await batch.commit(noResult: true);
-      });
-    } catch (_) {}
+
+        final remoteRead =
+            item['is_read'] == true || item['is_read'] == 1;
+        final isRead = (localReadSet.contains(rawId) || remoteRead) ? 1 : 0;
+
+        batch.insert(
+          'tips_and_news',
+          {
+            'id': rawId,
+            'title': item['title']?.toString() ?? '',
+            'content': item['content']?.toString() ?? '',
+            'category': item['category']?.toString() ?? 'news',
+            'image_url': item['image_url']?.toString(),
+            'author': item['author']?.toString() ?? 'MatricMate Team',
+            'audience': item['audience']?.toString() ?? 'both',
+            'is_pinned':
+                (item['is_pinned'] == true || item['is_pinned'] == 1) ? 1 : 0,
+            'created_at':
+                item['created_at']?.toString() ??
+                DateTime.now().toIso8601String(),
+            'is_read': isRead,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      if (pruneMissing && remoteIds.isNotEmpty) {
+        final placeholders = remoteIds.map((_) => '?').join(',');
+        batch.delete(
+          'tips_and_news',
+          where: 'id NOT IN ($placeholders)',
+          whereArgs: remoteIds.toList(),
+        );
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   /// Retrieves cached tips and news joined with local read and user-pinned status.
   /// Excludes any items deleted locally by the user.
   Future<List<Map<String, dynamic>>> getTipsAndNews({
     String? category,
-    int limit = 50,
+    int limit = 100,
   }) async {
     final db = await database;
     try {
@@ -1450,7 +1524,7 @@ class DatabaseService extends GetxController {
 
       return await db.rawQuery(query, args);
     } catch (_) {
-      return [];
+      rethrow;
     }
   }
 

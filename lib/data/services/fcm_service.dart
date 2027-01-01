@@ -13,6 +13,7 @@ import 'package:get/get.dart';
 import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/features/notifications/controllers/notifications_controller.dart';
 import 'package:matricmate/features/notifications/models/notification_model.dart';
+import 'package:matricmate/features/notifications/screens/notification_detail_screen.dart';
 import 'package:matricmate/features/notifications/services/notification_link_parser.dart';
 import 'package:matricmate/features/notifications/services/notification_navigator.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
@@ -61,8 +62,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     return;
   }
 
-  final type = message.data['type']?.toString() ?? '';
-  if (type == 'challenge_closed') {
+  final allowed = await NotificationRepository.shouldDisplayBackgroundPush(
+    data: message.data,
+  );
+  if (!allowed) {
     return;
   }
 
@@ -397,8 +400,21 @@ class FcmService {
             ? 'challenge_${type}_$challengeIdStr'
             : 'text_${title}_$body');
 
-    if (type == 'challenge_closed') {
-      debugPrint('[FcmService] Suppressing push notification banner for challenge_closed');
+    final currentUser = UserController.instance.user.value;
+    final effStatus = currentUser.id.isNotEmpty
+        ? NotificationRepository.effectiveUserStatus(
+            rawStatus: currentUser.status,
+            isExpired: currentUser.isExpired,
+          )
+        : null;
+    if (!NotificationRepository.matchesPushTarget(
+      data: message.data,
+      userId: currentUser.id.isNotEmpty ? currentUser.id : null,
+      effectiveStatus: effStatus,
+    )) {
+      debugPrint(
+        '[FcmService] Suppressing push notification for current user state (status=${effStatus ?? "unknown"})',
+      );
       return;
     }
 
@@ -464,6 +480,7 @@ class FcmService {
           'type': type.isNotEmpty ? type : 'announcement',
           'payload': message.data,
           'target_stream': message.data['target_stream']?.toString(),
+          'target_status': message.data['target_status']?.toString(),
           'is_read': false,
           'created_at': DateTime.now().toIso8601String(),
         });
@@ -533,6 +550,43 @@ class FcmService {
         // Sync so notification appears in list immediately
         if (Get.isRegistered<NotificationsController>()) {
           NotificationsController.instance.loadNotifications(syncRemote: true);
+        }
+        final title = data['title']?.toString().trim();
+        final body = data['body']?.toString().trim();
+        final hasDirectAction = data.containsKey('url') ||
+            data.containsKey('button_text') ||
+            data.containsKey('action') ||
+            data.containsKey('target_status');
+        if (title != null &&
+            title.isNotEmpty &&
+            body != null &&
+            body.isNotEmpty &&
+            hasDirectAction) {
+          if (!Get.isRegistered<NotificationsController>()) {
+            Get.put(NotificationsController());
+          }
+          final rawId = data['notification_id']?.toString();
+          final parsedId = (rawId != null && int.tryParse(rawId) != null)
+              ? int.parse(rawId)
+              : ('${title}_$body'.hashCode & 0x7FFFFFFF);
+          final uid = UserController.instance.user.value.id;
+          final notif = AppNotification.fromMap({
+            'id': parsedId,
+            'user_id': uid,
+            'title': title,
+            'body': body,
+            'type': (type != null && type.isNotEmpty) ? type : 'announcement',
+            'payload': data,
+            'target_stream': data['target_stream']?.toString(),
+            'target_status': data['target_status']?.toString(),
+            'is_read': true,
+            'created_at': DateTime.now().toIso8601String(),
+          });
+          if (uid.isNotEmpty) {
+            unawaited(_repo.insertLocal(notif));
+          }
+          Get.to(() => NotificationDetailScreen(notification: notif));
+          break;
         }
         Get.toNamed(Routes.notifications);
     }

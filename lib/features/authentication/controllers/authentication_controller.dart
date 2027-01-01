@@ -7,6 +7,7 @@ import 'package:matricmate/common/widgets/loaders/full_screen_loader.dart';
 import 'package:matricmate/controllers/navigation_controller.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/data/repositories/authentication/authentication_repository.dart';
+import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/data/repositories/user/user_repository.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
@@ -16,12 +17,14 @@ import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
 import 'package:matricmate/features/exam/controllers/syncing_controller.dart';
 import 'package:matricmate/features/notifications/controllers/notifications_controller.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
+import 'package:matricmate/features/tips_and_news/controllers/tips_and_news_controller.dart';
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/local_storage/sync_prefs.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:matricmate/features/authentication/controllers/login/login_controller.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/constants/app_timeouts.dart';
+import 'package:matricmate/utils/helpers/snackbar_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -70,6 +73,9 @@ class AuthenticationController extends GetxController
             return false;
           }),
         );
+        if (Get.isRegistered<TipsAndNewsController>()) {
+          unawaited(TipsAndNewsController.instance.syncRemote());
+        }
       }
     });
 
@@ -92,6 +98,19 @@ class AuthenticationController extends GetxController
     }
   }
 
+  /// Unauthenticated auth flow routes where session-drop redirects are skipped.
+  static const _unauthenticatedRoutes = <String>{
+    '',
+    Routes.loading,
+    Routes.signup,
+    Routes.signIn,
+    Routes.forgotPassword,
+    Routes.verifyResetOtp,
+    Routes.resetPassword,
+  };
+
+  bool _handlingUnexpectedSignOut = false;
+
   /// Pre-loads local data then navigates to the appropriate screen.
   Future<void> _init() async {
     try {
@@ -99,9 +118,36 @@ class AuthenticationController extends GetxController
       if (user != null) {
         // Load user record before screenRedirect decides navigation
         await UserController.instance.loadLocalUser();
+        await UserController.instance.seedFromAuthUserIfEmpty(user);
       }
     } catch (_) {}
     screenRedirect();
+  }
+
+  /// Redirects to Login if an active Supabase session was dropped mid-use
+  /// (e.g. token revocation), preventing the user from remaining stranded on an
+  /// authenticated screen with an empty [UserController.user].
+  void handleUnexpectedSignOut() {
+    if (_handlingUnexpectedSignOut) return;
+    if (authRepo.currentUser != null) return;
+    final currentRoute = Get.currentRoute;
+    if (_unauthenticatedRoutes.contains(currentRoute)) return;
+
+    _handlingUnexpectedSignOut = true;
+    unawaited(() async {
+      try {
+        _initStarted = false;
+        await RealtimeService.instance.stop().catchError((_) {});
+        await userRepo.clearLocalUser().catchError((_) {});
+        Get.offAllNamed(Routes.signIn);
+        SnackbarHelper.warning(
+          'Session Expired',
+          'Please log in again to continue.',
+        );
+      } finally {
+        _handlingUnexpectedSignOut = false;
+      }
+    }());
   }
 
   Future<void> screenRedirect() async {
@@ -192,6 +238,15 @@ class AuthenticationController extends GetxController
       isInitializing.value = false;
     }
 
+    final currentAuthUser = authRepo.currentUser;
+    if (currentAuthUser == null) {
+      await screenRedirect();
+      return;
+    }
+
+    // Never allow NavigationMenu to open with an empty UserModel id.
+    await UserController.instance.seedFromAuthUserIfEmpty(currentAuthUser);
+
     // Mark that this device has completed at least one successful login.
     deviceStorage.write(_kHasLoggedInKey, true);
 
@@ -229,6 +284,9 @@ class AuthenticationController extends GetxController
       unawaited(
         NotificationsController.instance.loadNotifications(syncRemote: true),
       );
+
+      // Sync tips & news now that user is authenticated (enables Others badge immediately)
+      unawaited(TipsAndNewsController.instance.syncRemote());
 
       // Periodic session check (12h gap)
       await _periodicSessionCheck();
@@ -274,6 +332,11 @@ class AuthenticationController extends GetxController
   Future<void> _onResumeSync() async {
     try {
       if (authRepo.currentUser == null) return;
+
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        unawaited(TipsAndNewsController.instance.syncRemote());
+      }
+
       if (!Get.isRegistered<SyncingController>()) return;
 
       final lastSync = await SyncPrefs.lastSubjectsSync();
@@ -309,6 +372,9 @@ class AuthenticationController extends GetxController
       try {
         await userRepo.clearLocalUser();
       } catch (_) {}
+      try {
+        await DatabaseService.instance.clearTipsAndNewsData();
+      } catch (_) {}
 
       // Clean up remote subscriptions and session with strict timeouts
       await Future.wait([
@@ -325,6 +391,8 @@ class AuthenticationController extends GetxController
             .unsubscribeAll()
             .timeout(const Duration(seconds: 2))
             .catchError((_) {}),
+        NotificationRepository.clearCachedAuthStatusForBackground()
+            .catchError((_) {}),
       ]).timeout(const Duration(seconds: 4)).catchError((_) => <dynamic>[]);
 
       try {
@@ -336,6 +404,9 @@ class AuthenticationController extends GetxController
       if (Get.isRegistered<NavigationController>()) {
         Get.find<NavigationController>().selectedIdx.value = 0;
         Get.find<NavigationController>().resetNotificationPermissionFlag();
+      }
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        TipsAndNewsController.instance.resetForAuthChange();
       }
     } catch (e) {
       debugPrint('[AuthenticationController] Logout cleanup notice: $e');
@@ -375,6 +446,7 @@ class AuthenticationController extends GetxController
       await Future.wait([
         RealtimeService.instance.stop(),
         FcmService.instance.unsubscribeAll(),
+        NotificationRepository.clearCachedAuthStatusForBackground(),
       ]);
 
       // 3. Delete backend data (storage receipts, sessions, local user table)
@@ -399,6 +471,9 @@ class AuthenticationController extends GetxController
       if (Get.isRegistered<NavigationController>()) {
         Get.find<NavigationController>().selectedIdx.value = 0;
         Get.find<NavigationController>().resetNotificationPermissionFlag();
+      }
+      if (Get.isRegistered<TipsAndNewsController>()) {
+        TipsAndNewsController.instance.resetForAuthChange();
       }
 
       AppFullScreenLoader.stopLoading();

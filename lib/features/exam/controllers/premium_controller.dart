@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:matricmate/common/widgets/loaders/full_screen_loader.dart';
 import 'package:matricmate/data/repositories/payment/payment_repository.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
+import 'package:matricmate/features/authentication/controllers/authentication_controller.dart';
 import 'package:matricmate/features/exam/models/subscription_plan.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/routes/app_routes.dart';
@@ -100,10 +101,10 @@ class PremiumController extends GetxController {
   }
 
   Future<void> _fetchReceiptCount() async {
-    final user = _userController.user.value;
-    receiptCount.value = user.receiptUploadCount;
-    if (user.id.isNotEmpty) {
-      receiptCount.value = await _repo.getReceiptCount(user.id);
+    final userId = await _userController.ensureAuthenticatedUserId();
+    receiptCount.value = _userController.user.value.receiptUploadCount;
+    if (userId.isNotEmpty) {
+      receiptCount.value = await _repo.getReceiptCount(userId);
     }
   }
 
@@ -160,9 +161,16 @@ class PremiumController extends GetxController {
         return;
       }
 
-      final userId = _userController.user.value.id;
+      final userId = await _userController.ensureAuthenticatedUserId();
       if (userId.isEmpty) {
-        SnackbarHelper.error('Error', 'No user found!');
+        if (Get.isRegistered<AuthenticationController>()) {
+          AuthenticationController.instance.handleUnexpectedSignOut();
+        } else {
+          SnackbarHelper.error(
+            'Session Expired',
+            'Please log in again to upload your receipt.',
+          );
+        }
         return;
       }
 
@@ -196,9 +204,13 @@ class PremiumController extends GetxController {
 
   Future<void> cancelPayment() async {
     try {
-      final userId = _userController.user.value.id;
+      final userId = await _userController.ensureAuthenticatedUserId();
       if (userId.isEmpty) {
-        ToastHelper.warning('Unexpected error!');
+        if (Get.isRegistered<AuthenticationController>()) {
+          AuthenticationController.instance.handleUnexpectedSignOut();
+        } else {
+          ToastHelper.warning('Session expired. Please log in again.');
+        }
         return;
       }
 

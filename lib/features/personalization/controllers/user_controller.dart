@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/data/repositories/authentication/authentication_repository.dart';
+import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/data/repositories/user/user_repository.dart';
 import 'package:matricmate/data/services/device_service.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
@@ -14,6 +15,7 @@ import 'package:matricmate/features/authentication/models/user_model.dart';
 import 'package:matricmate/navigation_menu.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
+import 'package:matricmate/utils/helpers/app_clock.dart';
 import 'package:matricmate/utils/helpers/snackbar_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
@@ -30,6 +32,7 @@ class UserController extends GetxController {
   final _sessionService = SessionService();
 
   StreamSubscription<User?>? _authSub;
+  String? _checkedAdminUid;
 
   Rx<UserModel> user = UserModel.empty().obs;
 
@@ -54,23 +57,49 @@ class UserController extends GetxController {
   void onInit() {
     super.onInit();
 
+    ever<UserModel>(user, _syncBackgroundNotificationState);
+
     _authSub = _authRepo.userChanges.listen(
       (authUser) async {
         if (authUser != null) {
           syncEmailVerified();
           await loadLocalUser();
-          await checkAdminStatus();
+          await seedFromAuthUserIfEmpty(authUser);
+          if (_checkedAdminUid != authUser.id) {
+            _checkedAdminUid = authUser.id;
+            await checkAdminStatus();
+          }
         } else {
+          _checkedAdminUid = null;
           user.value = UserModel.empty();
           isEmailVerified.value = false;
           verificationLinkSent.value = false;
           isAdmin.value = false;
+          if (!isLoggingOut.value &&
+              !isDeleting.value &&
+              Get.isRegistered<AuthenticationController>()) {
+            AuthenticationController.instance.handleUnexpectedSignOut();
+          }
         }
       },
       onError: (e) {
         debugPrint('[UserController] authSub stream caught error: $e');
       },
     );
+  }
+
+  void _syncBackgroundNotificationState(UserModel u) {
+    if (u.id.isEmpty) {
+      unawaited(NotificationRepository.clearCachedAuthStatusForBackground());
+    } else {
+      unawaited(
+        NotificationRepository.persistCachedAuthStatusForBackground(
+          userId: u.id,
+          rawStatus: u.status,
+          isExpired: u.isExpired,
+        ),
+      );
+    }
   }
 
   /// Verifies whether the authenticated user has admin role via Postgres is_admin RPC.
@@ -152,10 +181,59 @@ class UserController extends GetxController {
 
       if (local != null) {
         user.value = local;
+      } else {
+        final authUser = _authRepo.currentUser;
+        if (authUser != null) {
+          await seedFromAuthUserIfEmpty(authUser);
+        }
       }
     } catch (e) {
       AppExceptionHandler.handleResponse(e);
     }
+  }
+
+  /// Hydrates [user] and local SQLite from Supabase Auth metadata when local
+  /// cache is missing (for instance after a timeout on initial verify), without
+  /// overwriting any existing remote/local row.
+  Future<void> seedFromAuthUserIfEmpty(User? authUser) async {
+    if (authUser == null || user.value.id.isNotEmpty) return;
+
+    final existingLocal = await _userRepository.getLocalUser();
+    if (existingLocal != null && existingLocal.id.isNotEmpty) {
+      user.value = existingLocal;
+      return;
+    }
+
+    final seeded = UserModel.fromAuthMetadata(
+      id: authUser.id,
+      email: authUser.email,
+      metadata: authUser.userMetadata,
+    );
+    user.value = seeded;
+    try {
+      await _userRepository.updateLocalUser(seeded);
+    } catch (_) {}
+  }
+
+  /// Ensures [user] is hydrated before upload/download operations, recovering
+  /// from SQLite, Supabase, or Auth metadata if needed. Returns `''` only when
+  /// no authenticated Supabase session exists.
+  Future<String> ensureAuthenticatedUserId() async {
+    if (user.value.id.isNotEmpty) return user.value.id;
+
+    final authUser = _authRepo.currentUser;
+    if (authUser == null) return '';
+
+    await loadLocalUser();
+    if (user.value.id.isNotEmpty) return user.value.id;
+
+    try {
+      await fetchUserRecord(force: true);
+    } catch (_) {}
+    if (user.value.id.isNotEmpty) return user.value.id;
+
+    await seedFromAuthUserIfEmpty(authUser);
+    return user.value.id.isNotEmpty ? user.value.id : authUser.id;
   }
 
   void cancelSessionWatch() => _sessionService.cancelWatch();
@@ -170,6 +248,7 @@ class UserController extends GetxController {
     try {
       isLoggingOut.value = true;
       _blockHandled = false; // reset so next login can show blocked message
+      _checkedAdminUid = null;
       _lastSuccessfulFetchUser = null;
       _inFlightFetchUser = null;
       await AuthenticationController.instance.logout();
@@ -215,12 +294,40 @@ class UserController extends GetxController {
     try {
       userFetching.value = true;
 
-      final freshUser = await _userRepository.fetchCurrentUserDetails();
+      final authUser = _authRepo.currentUser;
+      if (authUser == null) return false;
+      final uid = authUser.id;
 
-      if (freshUser == null) return false;
+      UserModel? fetchedUser;
+      try {
+        fetchedUser = await _userRepository.fetchCurrentUserDetailsOrThrow();
+      } catch (e) {
+        debugPrint('[UserController] fetchCurrentUserDetails error: $e');
+        return false;
+      }
 
-      final uid = _authRepo.currentUser?.id;
-      if (uid == null) return false;
+      late final UserModel freshUser;
+      if (fetchedUser != null) {
+        freshUser = fetchedUser;
+      } else {
+        // Profile row genuinely missing in public.users — auto-heal from Auth
+        // metadata so uploads, downloads, and challenges never fail with user_not_found.
+        freshUser = UserModel.fromAuthMetadata(
+          id: uid,
+          email: authUser.email,
+          metadata: authUser.userMetadata,
+        );
+        try {
+          await _userRepository.saveUserRecord(freshUser);
+        } catch (e) {
+          debugPrint('[UserController] Auto-heal profile save error: $e');
+        }
+      }
+
+      // Apply immediately so timeouts during device validation do not strand
+      // the user with an empty UserModel.
+      user.value = freshUser;
+      await _userRepository.updateLocalUser(freshUser);
 
       final deviceId = await DeviceService.getDeviceId();
 
@@ -248,13 +355,10 @@ class UserController extends GetxController {
         return false;
       }
 
-      user.value = freshUser;
-      await _userRepository.updateLocalUser(freshUser);
-
       // ── Expiry enforcement ─────────────────────────────────────────
-      // If the subscription date has passed but Supabase still says
-      // 'active', flip it to 'inactive' so the server stays in sync.
-      if (freshUser.isExpired) {
+      // Only enforce expiry automatically when clock is server-calibrated so
+      // a wrong phone date never deactivates an active subscription.
+      if (AppClock.isCalibrated && freshUser.isExpired) {
         unawaited(_deactivateExpiredSubscription(freshUser));
       }
 
@@ -314,23 +418,10 @@ class UserController extends GetxController {
     try {
       if (authUser == null) return;
 
-      final metadata = authUser.userMetadata ?? {};
-      final fullNameMeta = (metadata['full_name'] as String?)?.trim() ?? '';
-      var fName = metadata['first_name']?.toString() ?? '';
-      var lName = metadata['last_name']?.toString() ?? '';
-      if (fName.isEmpty && fullNameMeta.isNotEmpty) {
-        final parsed = UserModel.parseFullName(fullNameMeta);
-        fName = parsed.$1;
-        lName = parsed.$2;
-      }
-      final streamStr = metadata['stream']?.toString() ?? 'natural';
-
-      final newUser = UserModel(
+      final newUser = UserModel.fromAuthMetadata(
         id: authUser.id,
-        firstName: fName,
-        lastName: lName,
-        email: authUser.email ?? '',
-        stream: streamStr,
+        email: authUser.email,
+        metadata: authUser.userMetadata,
       );
 
       await _userRepository.saveUserRecord(newUser);

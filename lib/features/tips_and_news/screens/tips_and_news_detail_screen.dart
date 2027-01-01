@@ -71,11 +71,6 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
     final item = widget.item;
     final isNews = item.isNews;
 
-    final catColor = isNews ? const Color(0xFF0284C7) : const Color(0xFFD97706);
-    final catBg = isNews
-        ? (dark ? const Color(0xFF0284C7).withValues(alpha: 0.18) : const Color(0xFFE0F2FE))
-        : (dark ? const Color(0xFFD97706).withValues(alpha: 0.18) : const Color(0xFFFEF3C7));
-
     return Scaffold(
       backgroundColor: dark ? AppColors.dark : Colors.white,
       appBar: AppBar(
@@ -130,74 +125,6 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Category & Meta Row
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4.5),
-                  decoration: BoxDecoration(
-                    color: catBg,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isNews ? Iconsax.volume_high_copy : Iconsax.lamp_on_copy,
-                        size: 13,
-                        color: catColor,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        isNews ? 'News' : 'Tip',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: catColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (item.isPinned) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.push_pin_rounded, size: 12, color: AppColors.primary),
-                        SizedBox(width: 3),
-                        Text(
-                          'Pinned',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const Spacer(),
-                Text(
-                  DateFormat('MMM dd, yyyy • h:mm a').format(item.createdAt),
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: dark ? AppColors.darkGrey : AppColors.textSecondary,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 16),
-
             // Article Title (Selectable, copyable, supports BBCode & Markdown formatting)
             NotificationBodyText(
               text: item.title,
@@ -253,7 +180,7 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
 
             const SizedBox(height: 24),
 
-            // Source Attribution at the end of the text
+            // Source & Timestamp Attribution at the end of the text
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
@@ -264,43 +191,99 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
                   width: 1,
                 ),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  CircleAvatar(
-                    radius: 16,
-                    backgroundColor: isNews ? const Color(0xFF0284C7) : AppColors.primary,
-                    child: Text(
-                      item.author.isNotEmpty ? item.author[0].toUpperCase() : 'M',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Source',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: dark ? AppColors.darkGrey : AppColors.textSecondary,
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: isNews ? const Color(0xFF0284C7) : AppColors.primary,
+                        child: Text(
+                          item.author.isNotEmpty ? item.author[0].toUpperCase() : 'M',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
                           ),
                         ),
-                        Text(
-                          item.author,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: dark ? Colors.white : AppColors.textPrimary,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Source',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: dark ? AppColors.darkGrey : AppColors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              item.author,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: dark ? Colors.white : AppColors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (item.isPinned) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.push_pin_rounded, size: 12, color: AppColors.primary),
+                              SizedBox(width: 3),
+                              Text(
+                                'Pinned',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
-                    ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Divider(
+                    height: 1,
+                    color: dark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.schedule_rounded,
+                        size: 13.5,
+                        color: dark ? AppColors.darkGrey : AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          DateFormat('MMM dd, yyyy • h:mm a').format(item.createdAt),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: dark ? AppColors.darkGrey : AppColors.textSecondary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

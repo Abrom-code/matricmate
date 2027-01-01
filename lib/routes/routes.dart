@@ -58,7 +58,9 @@ import 'package:matricmate/features/exam/screens/premium/premium.dart';
 import 'package:matricmate/features/exam/screens/premium/payment_verify.dart';
 import 'package:matricmate/features/exam/screens/premium/contact_admin.dart';
 import 'package:matricmate/bindings/challenges/challenge_binding.dart';
+import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/screens/challenge_attempt_screen.dart';
+import 'package:matricmate/features/challenges/screens/challenge_detail_screen.dart';
 import 'package:matricmate/features/challenges/screens/leaderboard_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_archive_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_practice_screen.dart';
@@ -238,6 +240,19 @@ class AppRoutes {
           Get.find<NavigationController>().selectedIdx.value = 1;
         }
         return const NavigationMenu();
+      },
+      binding: ChallengeBinding(),
+    ),
+    GetPage(
+      name: Routes.challengeDetail,
+      page: () {
+        final args = Get.arguments as Map<String, dynamic>? ?? {};
+        return ChallengeDetailScreen(
+          challengeId:
+              args['challenge_id']?.toString() ?? args['id']?.toString() ?? '',
+          initialChallenge: args['challenge'] as LeaderboardChallengeModel?,
+          fallbackTitle: args['title']?.toString(),
+        );
       },
       binding: ChallengeBinding(),
     ),

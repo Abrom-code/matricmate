@@ -4,8 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/data/repositories/challenge/challenge_repository.dart';
-import 'package:matricmate/features/challenges/controllers/challenge_archive_controller.dart';
-import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
+import 'package:matricmate/features/challenges/controllers/challenge_card_controller.dart';
 import 'package:matricmate/features/challenges/models/challenge_question_model.dart';
 import 'package:matricmate/features/exam/models/passage_model.dart';
 import 'package:matricmate/features/challenges/screens/challenge_review_screen.dart';
@@ -195,18 +194,14 @@ class ChallengePracticeController extends GetxController with WidgetsBindingObse
 
     // Notify controllers of completion and downloaded availability
     try {
-      if (Get.isRegistered<ChallengeHomeController>()) {
-        final hCtrl = ChallengeHomeController.instance;
-        hCtrl.markAttemptedOrPracticed(challengeId);
-        hCtrl.downloadedIds.add(challengeId);
-        unawaited(hCtrl.refreshAttemptStates());
-      }
-      if (Get.isRegistered<ChallengeArchiveController>()) {
-        final aCtrl = ChallengeArchiveController.instance;
-        aCtrl.markAttemptedOrPracticed(challengeId);
-        aCtrl.downloadedIds.add(challengeId);
-        unawaited(aCtrl.refreshAttemptStates());
-      }
+      ChallengeCardController.notifyChallengeCompleted(
+        challengeId: challengeId,
+        setId: setId,
+        questionCount: questions.length,
+        score: correctCount,
+        totalQuestions: totalQuestions,
+        markDownloaded: true,
+      );
     } catch (_) {}
 
     // Navigate to Review Screen

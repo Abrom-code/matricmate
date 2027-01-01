@@ -8,7 +8,7 @@ class RichTextParser {
 
   // Single regex that captures either a tag or plain text (case-insensitive)
   static final _tagRe = RegExp(
-    r'\[([a-zA-Z0-9]+(?:=[^\]]+)?)\]|\[/([a-zA-Z0-9]+)\]',
+    r'\[([a-zA-Z0-9]+(?:\s*=[^\]]+)?)\]|\[/\s*([a-zA-Z0-9]+)\s*\]',
     caseSensitive: false,
   );
 
@@ -57,13 +57,14 @@ class RichTextParser {
   static bool _hasMarkupTriggers(String s) {
     for (int i = 0; i < s.length; i++) {
       final code = s.codeUnitAt(i);
-      // Check for: [ (91), < (60), & (38), * (42), _ (95), ~ (126), \ (92), # (35), \r (13), $ (36)
+      // Check for: [ (91), < (60), & (38), * (42), _ (95), ~ (126), ` (96), \ (92), # (35), \r (13), $ (36)
       if (code == 91 ||
           code == 60 ||
           code == 38 ||
           code == 42 ||
           code == 95 ||
           code == 126 ||
+          code == 96 ||
           code == 92 ||
           code == 35 ||
           code == 13 ||
@@ -87,10 +88,14 @@ class RichTextParser {
 
     var text = raw;
 
-    // 0. Normalize BBCode tags to lowercase & trim spaces inside tags (e.g. [B], [/B], [ b ], [ /b ], [color=red])
+    // 0. Normalize BBCode tags to lowercase & trim spaces inside tags and around '='
     text = text.replaceAllMapped(
-      RegExp(r'\[\s*([a-zA-Z0-9]+(?:=[^\]]+)?)\s*\]'),
-      (m) => '[${m.group(1)!.trim().toLowerCase()}]',
+      RegExp(r'\[\s*([a-zA-Z0-9]+)(?:\s*=\s*([^\]]+?))?\s*\]'),
+      (m) {
+        final name = m.group(1)!.trim().toLowerCase();
+        final arg = m.group(2)?.trim().toLowerCase();
+        return arg != null ? '[$name=$arg]' : '[$name]';
+      },
     );
     text = text.replaceAllMapped(
       RegExp(r'\[\s*/\s*([a-zA-Z0-9]+)\s*\]'),
@@ -175,6 +180,24 @@ class RichTextParser {
       (_) => '[/sub]',
     );
 
+    // Font / span inline color HTML tags
+    text = text.replaceAllMapped(
+      RegExp(
+        r'<\s*font\b[^>]*\bcolor\s*=\s*["' "'" r']?([^"' "'" r'\s>]+)["' "'" r']?[^>]*>(.*?)</\s*font\s*>',
+        caseSensitive: false,
+        dotAll: true,
+      ),
+      (m) => '[c=${m.group(1)!.trim()}]${m.group(2)}[/c]',
+    );
+    text = text.replaceAllMapped(
+      RegExp(
+        r'<\s*span\b[^>]*style\s*=\s*["' "'" r'][^"' "'" r']*?\bcolor\s*:\s*([^;"' "'" r']+)[^"' "'" r']*["' "'" r'][^>]*>(.*?)</\s*span\s*>',
+        caseSensitive: false,
+        dotAll: true,
+      ),
+      (m) => '[c=${m.group(1)!.trim()}]${m.group(2)}[/c]',
+    );
+
     // Highlight / mark
     text = text.replaceAllMapped(
       RegExp(r'<\s*(?:mark|highlight)\s*>', caseSensitive: false),
@@ -225,11 +248,18 @@ class RichTextParser {
 
     // Markdown Headings: # Heading
     text = text.replaceAllMapped(
-      RegExp(r'(?:^|\n)(#{1,6})\s+(.+?)(?=\n|$)', multiLine: true),
+      RegExp(r'^[ \t]*(#{1,6})[ \t]+(.+?)(?=\n|$)', multiLine: true),
       (m) {
         final level = m.group(1)!.length;
-        return '\n\n[h$level]${m.group(2)}[/h$level]\n';
+        final prefix = m.start == 0 ? '' : '\n';
+        return '$prefix[h$level]${m.group(2)!.trim()}[/h$level]';
       },
+    );
+
+    // Inline code: `code`
+    text = text.replaceAllMapped(
+      RegExp(r'`([^`\n]+?)`'),
+      (m) => '[code]${m.group(1)}[/code]',
     );
 
     // Italic: *text* or _text_
@@ -529,8 +559,9 @@ class RichTextParser {
     int end,
     TextStyle style,
     List<InlineSpan> out,
-    List<_MathToken> mathTokens,
-  ) {
+    List<_MathToken> mathTokens, {
+    bool hasCustomColor = false,
+  }) {
     int cursor = start;
 
     for (final match in _tagRe.allMatches(text, start)) {
@@ -553,7 +584,10 @@ class RichTextParser {
       final closeTag = match.group(2);
 
       if (openTag != null) {
-        final closeMatch = _findCloseTag(text, openTag, match.end, end);
+        final normalizedOpenTag =
+            openTag.replaceFirst(RegExp(r'\s*=\s*'), '=').trim();
+        final closeMatch =
+            _findCloseTag(text, normalizedOpenTag, match.end, end);
 
         if (closeMatch == null) {
           // No close tag — treat as plain text
@@ -567,15 +601,31 @@ class RichTextParser {
           continue;
         }
 
-        final tagName =
-            (openTag.contains('=') ? openTag.split('=')[0] : openTag)
-                .toLowerCase();
-        final newStyle = _applyTag(openTag, style);
+        final tagName = (normalizedOpenTag.contains('=')
+                ? normalizedOpenTag.split('=')[0]
+                : normalizedOpenTag)
+            .toLowerCase()
+            .trim();
+        final setsColor = tagName == 'c' || tagName == 'color';
+        final childHasCustomColor = hasCustomColor || setsColor;
+        final newStyle = _applyTag(
+          normalizedOpenTag,
+          style,
+          hasCustomColor: hasCustomColor,
+        );
 
         if (tagName == 'sup' || tagName == 'sub') {
           // Superscript / subscript via WidgetSpan
           final List<InlineSpan> innerSpans = [];
-          _parse(text, match.end, closeMatch.start, newStyle, innerSpans, mathTokens);
+          _parse(
+            text,
+            match.end,
+            closeMatch.start,
+            newStyle,
+            innerSpans,
+            mathTokens,
+            hasCustomColor: childHasCustomColor,
+          );
           out.add(
             WidgetSpan(
               alignment: tagName == 'sup'
@@ -590,7 +640,15 @@ class RichTextParser {
         } else {
           // Regular inline span — recurse for nesting
           final List<InlineSpan> innerSpans = [];
-          _parse(text, match.end, closeMatch.start, newStyle, innerSpans, mathTokens);
+          _parse(
+            text,
+            match.end,
+            closeMatch.start,
+            newStyle,
+            innerSpans,
+            mathTokens,
+            hasCustomColor: childHasCustomColor,
+          );
           out.addAll(innerSpans);
         }
 
@@ -624,15 +682,19 @@ class RichTextParser {
     return TextDecoration.combine([existing, added]);
   }
 
-  static TextStyle _applyTag(String rawTag, TextStyle base) {
-    final tag = rawTag.toLowerCase().trim();
+  static TextStyle _applyTag(
+    String rawTag,
+    TextStyle base, {
+    bool hasCustomColor = false,
+  }) {
+    final tag = rawTag.replaceFirst(RegExp(r'\s*=\s*'), '=').toLowerCase().trim();
 
     // Bold
     if (tag == 'b' || tag == 'bold') {
       return base.copyWith(
         fontWeight: FontWeight.w900,
         fontSize: (base.fontSize ?? 16) * 1.05,
-        color: _boldColor(base),
+        color: hasCustomColor ? base.color : _boldColor(base),
       );
     }
 
@@ -661,7 +723,7 @@ class RichTextParser {
         fontWeight: FontWeight.w900,
         fontStyle: FontStyle.italic,
         fontSize: (base.fontSize ?? 16) * 1.05,
-        color: _boldColor(base),
+        color: hasCustomColor ? base.color : _boldColor(base),
       );
     }
 
@@ -682,21 +744,21 @@ class RichTextParser {
       return base.copyWith(
         fontSize: (base.fontSize ?? 16) * 1.45,
         fontWeight: FontWeight.w900,
-        color: _boldColor(base),
+        color: hasCustomColor ? base.color : _boldColor(base),
       );
     }
     if (tag == 'h2') {
       return base.copyWith(
         fontSize: (base.fontSize ?? 16) * 1.30,
         fontWeight: FontWeight.w800,
-        color: _boldColor(base),
+        color: hasCustomColor ? base.color : _boldColor(base),
       );
     }
     if (tag == 'h3') {
       return base.copyWith(
         fontSize: (base.fontSize ?? 16) * 1.18,
         fontWeight: FontWeight.w700,
-        color: _boldColor(base),
+        color: hasCustomColor ? base.color : _boldColor(base),
       );
     }
     if (tag == 'h4') {
@@ -749,7 +811,13 @@ class RichTextParser {
       return base.copyWith(color: color);
     }
 
-    // Font Size [size=...] or [s=...]
+    // Font Size [size=...] or [s=...] or [big]/[small]
+    if (tag == 'big') {
+      return base.copyWith(fontSize: (base.fontSize ?? 16.0) * 1.25);
+    }
+    if (tag == 'small') {
+      return base.copyWith(fontSize: (base.fontSize ?? 16.0) * 0.8);
+    }
     if (tag.startsWith('size=') || (tag.startsWith('s=') && tag.length > 2)) {
       final eqIdx = tag.indexOf('=');
       final val = tag.substring(eqIdx + 1).replaceAll('"', '').replaceAll("'", '').trim();

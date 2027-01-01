@@ -10,9 +10,11 @@ import 'package:matricmate/data/repositories/challenge/challenge_repository.dart
 import 'package:matricmate/features/challenges/models/challenge_attempt_model.dart';
 import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/models/challenge_question_model.dart';
+import 'package:matricmate/features/challenges/controllers/challenge_card_controller.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
 import 'package:matricmate/features/challenges/screens/challenge_review_screen.dart';
 import 'package:matricmate/features/challenges/screens/widgets/challenge_manage_sheet.dart';
+import 'package:matricmate/features/challenges/utils/challenge_subject_helper.dart';
 import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
 import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
@@ -23,18 +25,42 @@ import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class ChallengeArchiveController extends GetxController {
-  ChallengeArchiveController({this.subjectId, this.subjectTitle});
+class ChallengeArchiveController extends GetxController
+    implements ChallengeCardController {
+  ChallengeArchiveController({
+    this.subjectId,
+    this.subjectTitle,
+    this.autoInitialize = true,
+  });
 
   static ChallengeArchiveController get instance => Get.find();
 
+  static final Set<ChallengeArchiveController> _activeInstances = {};
+
+  /// Invokes [fn] on every currently active [ChallengeArchiveController]
+  /// regardless of GetX tag (`ChallengeArchiveScreen` uses a unique tag),
+  /// plus any untagged instance registered directly (e.g. in tests).
+  static void forEachActive(
+    void Function(ChallengeArchiveController ctrl) fn,
+  ) {
+    final visited = <ChallengeArchiveController>{};
+    for (final ctrl in _activeInstances.toList()) {
+      if (visited.add(ctrl)) fn(ctrl);
+    }
+    if (Get.isRegistered<ChallengeArchiveController>()) {
+      final untagged = Get.find<ChallengeArchiveController>();
+      if (visited.add(untagged)) fn(untagged);
+    }
+  }
+
   final int? subjectId;
   final String? subjectTitle;
+  final bool autoInitialize;
 
   late final RxnInt selectedSubjectId = RxnInt(subjectId);
 
-  final _repo = ChallengeRepository();
-  final _db = DatabaseService.instance;
+  late final _repo = ChallengeRepository();
+  late final _db = DatabaseService.instance;
 
   final isLoading = false.obs;
   final isManualRefreshing = false.obs;
@@ -45,7 +71,26 @@ class ChallengeArchiveController extends GetxController {
   final attemptedIds = <String>{}.obs;
   final inProgressIds = <String>{}.obs;
   final deletedChallengeIds = <String>{}.obs;
+  final participantCounts = <String, int>{}.obs;
+  final now = DateTime.now().obs;
   final isOffline = false.obs;
+
+  Timer? _countdownTimer;
+
+  @override
+  int getParticipantCount(String challengeId) {
+    if (participantCounts.containsKey(challengeId)) {
+      return participantCounts[challengeId]!;
+    }
+    if (Get.isRegistered<ChallengeHomeController>()) {
+      final home = ChallengeHomeController.instance;
+      if (home.participantCounts.containsKey(challengeId)) {
+        return home.participantCounts[challengeId]!;
+      }
+    }
+    final ch = challenges.firstWhereOrNull((c) => c.id == challengeId);
+    return ch?.attemptCount ?? 0;
+  }
 
   bool get isPremium => UserController.instance.user.value.isActive;
   String get userStream =>
@@ -76,18 +121,30 @@ class ChallengeArchiveController extends GetxController {
     final subj = studentSubjects.firstWhereOrNull(
       (s) => s.id == selectedSubjectId.value,
     );
-    return subj != null
-        ? '${subj.name} Challenges'
-        : (subjectTitle ?? 'Challenges');
+    if (subj != null) {
+      return '${ChallengeSubjectHelper.displaySubjectName(subj.name)} Challenges';
+    }
+    if (subjectTitle != null && subjectTitle!.trim().isNotEmpty) {
+      final normalized = ChallengeSubjectHelper.displaySubjectName(
+        subjectTitle,
+      );
+      return normalized.toLowerCase().endsWith('challenges')
+          ? normalized
+          : '$normalized Challenges';
+    }
+    return 'Challenges';
   }
 
   List<LeaderboardChallengeModel> get displayedChallenges {
-    if (selectedSubjectId.value == null) {
-      return challenges;
-    }
-    return challenges
-        .where((c) => c.subjectId == selectedSubjectId.value)
-        .toList();
+    final items = selectedSubjectId.value == null
+        ? challenges
+        : challenges
+            .where((c) => c.subjectId == selectedSubjectId.value)
+            .toList();
+    return ChallengeCardController.sortChallenges(
+      items,
+      isCompleted: (c) => isAttemptedOrPracticed(c.id, setId: c.setId),
+    );
   }
 
   void selectSubject(int? id) {
@@ -102,8 +159,23 @@ class ChallengeArchiveController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    _activeInstances.add(this);
+    if (!autoInitialize) return;
+    if (Get.isRegistered<ChallengeHomeController>()) {
+      final home = ChallengeHomeController.instance;
+      participantCounts.addAll(home.participantCounts);
+      if (home.allChallenges.isNotEmpty) {
+        challenges.assignAll(home.allChallenges);
+        downloadedIds.addAll(home.downloadedIds);
+        attemptedIds.addAll(home.attemptedIds);
+        inProgressIds.addAll(home.inProgressIds);
+      }
+    }
     _preloadLocalArchivedChallenges();
-    loadArchive();
+    loadArchive(showLoading: challenges.isEmpty);
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      now.value = DateTime.now();
+    });
 
     String lastUserId = UserController.instance.user.value.id;
     String lastUserStream = UserController.instance.user.value.stream;
@@ -123,15 +195,62 @@ class ChallengeArchiveController extends GetxController {
 
   @override
   void onClose() {
+    _activeInstances.remove(this);
+    _countdownTimer?.cancel();
     super.onClose();
   }
 
   Future<void> _preloadLocalArchivedChallenges() async {
+    await refreshAttemptStates(checkOnline: false);
+    final cachedPrev = await _getCachedArchiveChallenges();
+    final localCounts = await ChallengeCardController.loadLocalQuestionCounts(
+      db: _db,
+      practiceScores: practiceScores,
+    );
     final local = await _loadLocalArchivedChallenges();
-    if (local.isNotEmpty && challenges.isEmpty) {
-      challenges.assignAll(local);
+
+    if (challenges.isEmpty && local.isNotEmpty) {
+      challenges.assignAll(
+        ChallengeCardController.enrichQuestionCounts(
+          local,
+          localCounts: localCounts,
+          fallbackChallenges: cachedPrev,
+        ),
+      );
       await refreshDownloadStates();
-      await refreshAttemptStates();
+      return;
+    }
+
+    if (challenges.isNotEmpty) {
+      final enriched = ChallengeCardController.enrichQuestionCounts(
+        challenges,
+        localCounts: localCounts,
+        fallbackChallenges: [...local, ...cachedPrev],
+      );
+      if (ChallengeCardController.questionCountsChanged(challenges, enriched)) {
+        challenges.assignAll(enriched);
+      }
+    }
+  }
+
+  void _patchAndCacheQuestionCount({
+    required String challengeId,
+    String? setId,
+    required int questionCount,
+  }) {
+    if (questionCount <= 0) return;
+    final next = ChallengeCardController.patchQuestionCount(
+      challenges,
+      challengeId: challengeId,
+      setId: setId,
+      questionCount: questionCount,
+    );
+    if (ChallengeCardController.questionCountsChanged(challenges, next)) {
+      challenges.assignAll(next);
+      unawaited(_saveCachedArchiveChallenges(next));
+      if (Get.isRegistered<ChallengeHomeController>()) {
+        ChallengeHomeController.instance.syncQuestionCounts(next);
+      }
     }
   }
 
@@ -285,6 +404,34 @@ class ChallengeArchiveController extends GetxController {
     }
   }
 
+  Future<void> _applyOfflineArchiveFallback() async {
+    isOffline.value = true;
+    await refreshAttemptStates(checkOnline: false);
+    final cachedPrev = await _getCachedArchiveChallenges();
+    final localCounts = await ChallengeCardController.loadLocalQuestionCounts(
+      db: _db,
+      practiceScores: practiceScores,
+    );
+    final localChallenges = ChallengeCardController.enrichQuestionCounts(
+      await _loadLocalArchivedChallenges(),
+      localCounts: localCounts,
+      fallbackChallenges: cachedPrev,
+    );
+    if (localChallenges.isNotEmpty || challenges.isEmpty) {
+      challenges.value = localChallenges;
+    } else if (challenges.isNotEmpty) {
+      final enriched = ChallengeCardController.enrichQuestionCounts(
+        challenges,
+        localCounts: localCounts,
+        fallbackChallenges: cachedPrev,
+      );
+      if (ChallengeCardController.questionCountsChanged(challenges, enriched)) {
+        challenges.value = enriched;
+      }
+    }
+    await refreshDownloadStates();
+  }
+
   Future<void> loadArchive({
     bool showLoading = true,
     bool isManual = false,
@@ -306,13 +453,7 @@ class ChallengeArchiveController extends GetxController {
             Duration(milliseconds: 500 - stopwatch.elapsedMilliseconds),
           );
         }
-        isOffline.value = true;
-        final localChallenges = await _loadLocalArchivedChallenges();
-        if (localChallenges.isNotEmpty || challenges.isEmpty) {
-          challenges.value = localChallenges;
-        }
-        await refreshDownloadStates();
-        await refreshAttemptStates(checkOnline: false);
+        await _applyOfflineArchiveFallback();
 
         if (isManual) {
           ToastHelper.warning('No internet connection. Showing offline data.');
@@ -320,13 +461,21 @@ class ChallengeArchiveController extends GetxController {
         return;
       }
 
-      final deleted = await _db.getDeletedChallengeIds();
-      deletedChallengeIds.assignAll(deleted);
-
-      // Fetch all challenges across subjects for student stream so tabs work seamlessly with timeout
-      final list = await _repo
+      // Fetch all challenges and user attempt states in parallel so completed cards never flash
+      final challengesFuture = _repo
           .fetchAllSubjectChallenges(stream: userStream)
           .timeout(AppTimeouts.query);
+      final attemptSnapFuture = ChallengeCardController.loadAttemptStates(
+        db: _db,
+        repo: _repo,
+        checkOnline: true,
+        userId: _currentUserId,
+        existingAttempted: attemptedIds,
+      );
+
+      final list = await challengesFuture;
+      final attemptSnap = await attemptSnapFuture;
+      final deleted = attemptSnap.deleted;
       final isNatural = userStream == 'natural';
 
       final subjectsList = Get.isRegistered<SubjectsController>()
@@ -355,11 +504,45 @@ class ChallengeArchiveController extends GetxController {
         return true;
       }).toList();
 
-      challenges.value = filtered;
+      final downloaded = <String>{};
+      for (final c in filtered) {
+        if (await _db.isChallengeDownloaded(c.id, setId: c.setId)) {
+          downloaded.add(c.id);
+          if (c.setId.isNotEmpty) downloaded.add(c.setId);
+        }
+      }
+
+      // Apply attempt & download states before updating visible challenges list
+      _applyAttemptSnapshot(attemptSnap);
+      downloadedIds.assignAll(downloaded);
+      downloadedIds.refresh();
+
+      final cachedPrev = await _getCachedArchiveChallenges();
+      final localCounts = await ChallengeCardController.loadLocalQuestionCounts(
+        db: _db,
+        practiceScores: attemptSnap.scores,
+      );
+      final enriched = ChallengeCardController.enrichQuestionCounts(
+        filtered,
+        localCounts: localCounts,
+        fallbackChallenges: [...challenges, ...cachedPrev],
+      );
+
+      challenges.value = enriched;
       isOffline.value = false;
-      _saveCachedArchiveChallenges(filtered);
-      await refreshDownloadStates();
-      await refreshAttemptStates();
+      _saveCachedArchiveChallenges(enriched);
+      if (Get.isRegistered<ChallengeHomeController>()) {
+        ChallengeHomeController.instance.syncQuestionCounts(enriched);
+      }
+      try {
+        final ids = enriched.map((c) => c.id).toList();
+        if (ids.isNotEmpty) {
+          final counts = await _repo
+              .fetchParticipantCounts(challengeIds: ids)
+              .timeout(AppTimeouts.query);
+          participantCounts.addAll(counts);
+        }
+      } catch (_) {}
 
       if (isManual) {
         ToastHelper.success('Refreshed successfully');
@@ -370,14 +553,7 @@ class ChallengeArchiveController extends GetxController {
           Duration(milliseconds: 500 - stopwatch.elapsedMilliseconds),
         );
       }
-      isOffline.value = true;
-      // Fallback to local DB when offline or network fails
-      final localChallenges = await _loadLocalArchivedChallenges();
-      if (localChallenges.isNotEmpty || challenges.isEmpty) {
-        challenges.value = localChallenges;
-      }
-      await refreshDownloadStates();
-      await refreshAttemptStates(checkOnline: false);
+      await _applyOfflineArchiveFallback();
 
       if (isManual) {
         if (e is TimeoutException) {
@@ -419,51 +595,36 @@ class ChallengeArchiveController extends GetxController {
     return 'Completed';
   }
 
+  String get _currentUserId {
+    final uid = UserController.instance.user.value.id;
+    return uid.isNotEmpty
+        ? uid
+        : (Supabase.instance.client.auth.currentUser?.id ?? '');
+  }
+
+  void _applyAttemptSnapshot(AttemptStateSnapshot snap) {
+    deletedChallengeIds.assignAll(snap.deleted);
+    attemptedIds.assignAll(snap.attempted);
+    inProgressIds.assignAll(snap.inProgress);
+    practiceScores.assignAll(snap.scores);
+
+    if (Get.isRegistered<ChallengeHomeController>()) {
+      final home = ChallengeHomeController.instance;
+      home.attemptedIds.addAll(snap.attempted);
+      home.inProgressIds.removeAll(snap.attempted);
+    }
+  }
+
   Future<void> refreshAttemptStates({bool checkOnline = true}) async {
     try {
-      final deleted = await _db.getDeletedChallengeIds();
-      deletedChallengeIds.assignAll(deleted);
-
-      final local = await _db.getCompletedPracticeChallengeIds();
-      attemptedIds.assignAll(local.difference(deleted));
-
-      final scores = await _db.getChallengePracticeScores();
-      practiceScores.assignAll(scores);
-
-      // Restore local in-progress challenge IDs from SharedPreferences
-      final localInProg = <String>{};
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final inProgKeys = prefs.getKeys().where(
-          (k) => k.startsWith('challenge_in_progress_'),
-        );
-        for (final k in inProgKeys) {
-          if (prefs.getBool(k) == true) {
-            final cid = k.substring('challenge_in_progress_'.length);
-            if (cid.isNotEmpty &&
-                !attemptedIds.contains(cid) &&
-                !deleted.contains(cid)) {
-              localInProg.add(cid);
-            }
-          }
-        }
-      } catch (_) {}
-      inProgressIds.assignAll(localInProg);
-
-      if (checkOnline && !isOffline.value) {
-        final userId = UserController.instance.user.value.id.isNotEmpty
-            ? UserController.instance.user.value.id
-            : (Supabase.instance.client.auth.currentUser?.id ?? '');
-        if (userId.isNotEmpty) {
-          final result = await _repo.fetchUserChallengeAttemptIds(userId);
-          final submitted = result['submitted'] ?? <String>{};
-          final inProg = result['inProgress'] ?? <String>{};
-
-          attemptedIds.addAll(submitted.difference(deleted));
-          inProgressIds.addAll(inProg.difference(deleted));
-          inProgressIds.removeAll(attemptedIds);
-        }
-      }
+      final snap = await ChallengeCardController.loadAttemptStates(
+        db: _db,
+        repo: _repo,
+        checkOnline: checkOnline && !isOffline.value,
+        userId: _currentUserId,
+        existingAttempted: attemptedIds,
+      );
+      _applyAttemptSnapshot(snap);
     } catch (_) {}
   }
 
@@ -486,6 +647,7 @@ class ChallengeArchiveController extends GetxController {
   bool isInProgress(String challengeId) => inProgressIds.contains(challengeId);
 
   void markInProgress(String challengeId) {
+    if (isAttemptedOrPracticed(challengeId)) return;
     inProgressIds.add(challengeId);
     SharedPreferences.getInstance()
         .then((p) => p.setBool('challenge_in_progress_$challengeId', true))
@@ -499,9 +661,37 @@ class ChallengeArchiveController extends GetxController {
         .catchError((_) => false);
   }
 
-  void markAttemptedOrPracticed(String challengeId) {
+  void markAttemptedOrPracticed(
+    String challengeId, {
+    String? setId,
+    int? questionCount,
+    int? score,
+    int? totalQuestions,
+  }) {
     attemptedIds.add(challengeId);
     inProgressIds.remove(challengeId);
+    if (setId != null && setId.isNotEmpty) {
+      attemptedIds.add(setId);
+      inProgressIds.remove(setId);
+    }
+    attemptedIds.refresh();
+    inProgressIds.refresh();
+    if (score != null && totalQuestions != null && totalQuestions > 0) {
+      practiceScores[challengeId] = {
+        'score': score,
+        'total_questions': totalQuestions,
+      };
+    }
+    if (questionCount != null && questionCount > 0) {
+      _patchAndCacheQuestionCount(
+        challengeId: challengeId,
+        setId: setId,
+        questionCount: questionCount,
+      );
+    }
+    unawaited(
+      ChallengeCardController.persistSubmittedId(_currentUserId, challengeId),
+    );
   }
 
   Future<void> downloadChallenge(LeaderboardChallengeModel challenge) async {
@@ -516,7 +706,11 @@ class ChallengeArchiveController extends GetxController {
 
     try {
       isDownloading[challenge.id] = true;
-      final userId = UserController.instance.user.value.id;
+      final userId = await UserController.instance.ensureAuthenticatedUserId();
+      if (userId.isEmpty) {
+        ToastHelper.warning('Session expired. Please log in again.');
+        return;
+      }
 
       final bundle = await _repo.fetchChallengeBundle(
         challengeId: challenge.id,
@@ -524,6 +718,14 @@ class ChallengeArchiveController extends GetxController {
       );
 
       await _db.insertDownloadedChallengeBundle(bundle);
+      final qList = bundle['questions'];
+      if (qList is List && qList.isNotEmpty) {
+        _patchAndCacheQuestionCount(
+          challengeId: challenge.id,
+          setId: challenge.setId,
+          questionCount: qList.length,
+        );
+      }
       downloadedIds.add(challenge.id);
       if (challenge.setId.isNotEmpty) downloadedIds.add(challenge.setId);
       downloadedIds.refresh();
@@ -695,6 +897,34 @@ class ChallengeArchiveController extends GetxController {
     }
   }
 
+  @override
+  Future<void> verifyAndPublishChallenge(String challengeId) async {
+    try {
+      isLoading.value = true;
+      final ok = await _repo.verifyAndPublishChallenge(challengeId);
+      if (ok) {
+        ToastHelper.success('Challenge verified and published!');
+        await loadArchive(showLoading: true);
+      }
+    } catch (e) {
+      AppExceptionHandler.handleResponse(e);
+    } finally {
+      isLoading.value = false;
+    }
+  }
+
+  @override
+  void onChallengeTapped(LeaderboardChallengeModel challenge) {
+    ChallengeCardController.handleCardTap(
+      challenge: challenge,
+      canAccess: canAccess(challenge),
+      isCompleted: isAttemptedOrPracticed(challenge.id, setId: challenge.setId),
+      now: now.value,
+      onOpenCompleted: () => openCompletedChallenge(challenge),
+    );
+  }
+
+  @override
   Future<void> openCompletedChallenge(
     LeaderboardChallengeModel challenge,
   ) async {
@@ -754,6 +984,11 @@ class ChallengeArchiveController extends GetxController {
         }
 
         if (questions.isNotEmpty) {
+          _patchAndCacheQuestionCount(
+            challengeId: challenge.id,
+            setId: challenge.setId,
+            questionCount: questions.length,
+          );
           Get.to(
             () => ChallengeReviewScreen(
               challengeId: challenge.id,
@@ -800,6 +1035,11 @@ class ChallengeArchiveController extends GetxController {
           }
 
           if (questions.isNotEmpty) {
+            _patchAndCacheQuestionCount(
+              challengeId: challenge.id,
+              setId: challenge.setId,
+              questionCount: questions.length,
+            );
             // Cache to local practice DB & SQLite question bundle for instant subsequent review
             await _db.saveChallengePracticeResult(
               challengeId: challenge.id,

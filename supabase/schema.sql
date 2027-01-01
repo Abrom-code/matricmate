@@ -1636,7 +1636,33 @@ CREATE POLICY "Admins can update payment requests" ON public.payment_requests
 -- 11.5 Notifications policies
 DROP POLICY IF EXISTS "Users can view targeted or broadcast notifications" ON public.notifications;
 CREATE POLICY "Users can view targeted or broadcast notifications" ON public.notifications
-    FOR SELECT USING (user_id IS NULL OR auth.uid() = user_id OR public.is_admin());
+    FOR SELECT USING (
+        public.is_admin()
+        OR auth.uid() = user_id
+        OR (
+            user_id IS NULL
+            AND (
+                coalesce(nullif(trim(target_status), ''), nullif(trim(payload->>'target_status'), '')) IS NULL
+                OR EXISTS (
+                    SELECT 1
+                    FROM public.users u
+                    WHERE u.id = auth.uid()
+                      AND (
+                          CASE
+                              WHEN lower(coalesce(u.subscription_status, 'inactive')) = 'active'
+                                   AND (u.subscription_expires_at IS NULL OR u.subscription_expires_at > now())
+                                  THEN 'active'
+                              WHEN lower(coalesce(u.subscription_status, 'inactive')) = 'pending'
+                                  THEN 'pending'
+                              ELSE 'inactive'
+                          END
+                      ) = lower(
+                          coalesce(nullif(trim(target_status), ''), nullif(trim(payload->>'target_status'), ''))
+                      )
+                )
+            )
+        )
+    );
 
 DROP POLICY IF EXISTS "Admins can manage notifications" ON public.notifications;
 CREATE POLICY "Admins can manage notifications" ON public.notifications

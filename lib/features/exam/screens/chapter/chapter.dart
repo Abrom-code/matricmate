@@ -297,6 +297,7 @@ class _ChapterScreenState extends State<ChapterScreen> with RouteAware {
                       'chapter_id': section.id,
                       'chapter_number': section.chapterNumber,
                       'is_common': true,
+                      'uses_sections': true,
                     },
                   );
                   controller.refreshAllProgress();

@@ -148,6 +148,7 @@ class DBschema {
         type TEXT NOT NULL DEFAULT 'announcement',
         payload TEXT,
         target_stream TEXT,
+        target_status TEXT,
         is_read INTEGER DEFAULT 0,
         created_at TEXT NOT NULL
       );
@@ -293,6 +294,20 @@ class DBschema {
       CREATE TABLE IF NOT EXISTS tips_news_reads (
         item_id INTEGER PRIMARY KEY,
         read_at TEXT NOT NULL
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_news_user_pins (
+        item_id INTEGER PRIMARY KEY,
+        pinned_at TEXT NOT NULL
+      );
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tips_news_deletions (
+        item_id INTEGER PRIMARY KEY,
+        deleted_at TEXT NOT NULL
       );
     ''');
 

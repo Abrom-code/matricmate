@@ -101,9 +101,24 @@ class AppDeviceUtils {
 
   static bool isAndroid() => Platform.isAndroid;
 
-  /// Screenshot blocking removed per user request.
-  static Future<void> enableScreenshotBlocking() async {}
+  static const MethodChannel _securityChannel =
+      MethodChannel('com.abopia.matricmate/security');
+
+  /// Blocks screenshots and screen recordings across the app (Android FLAG_SECURE).
+  static Future<void> enableScreenshotBlocking() async {
+    try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await _securityChannel.invokeMethod('enableSecure');
+      }
+    } catch (_) {}
+  }
 
   /// Allows screenshots and screen recordings.
-  static Future<void> disableScreenshotBlocking() async {}
+  static Future<void> disableScreenshotBlocking() async {
+    try {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        await _securityChannel.invokeMethod('disableSecure');
+      }
+    } catch (_) {}
+  }
 }

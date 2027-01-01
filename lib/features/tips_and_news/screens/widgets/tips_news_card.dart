@@ -249,7 +249,8 @@ class TipsNewsCard extends StatelessWidget {
                         children: [
                           Text.rich(
                             RichTextParser.parse(
-                              NotificationLinkParser.stripLinksOnly(item.title),
+                              NotificationLinkParser.stripLinksOnly(item.title)
+                                  .replaceAll(RegExp(r'\s*\n+\s*'), ' '),
                               TextStyle(
                                 fontSize: 15.5,
                                 fontWeight: item.isRead ? FontWeight.w600 : FontWeight.w800,

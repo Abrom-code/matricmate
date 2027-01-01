@@ -10,6 +10,7 @@ class BBTableWidget extends StatelessWidget {
     required this.rows,
     this.baseStyle,
     this.minWidth,
+    this.cellBuilder,
   });
 
   /// Parsed rows — `rows[0]` is the header row.
@@ -20,6 +21,9 @@ class BBTableWidget extends StatelessWidget {
 
   /// Optional minimum width for the table. When null, defaults to screen width minus padding.
   final double? minWidth;
+
+  /// Optional builder for rich cell content (e.g., interactive links in notifications).
+  final Widget Function(String content, TextStyle style)? cellBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +99,9 @@ class BBTableWidget extends StatelessWidget {
             // Constrains each cell to a max width so long text wraps,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 150),
-              child: Text.rich(RichTextParser.parse(content, style)),
+              child: cellBuilder != null
+                  ? cellBuilder!(content, style)
+                  : Text.rich(RichTextParser.parse(content, style)),
             ),
           ),
         );

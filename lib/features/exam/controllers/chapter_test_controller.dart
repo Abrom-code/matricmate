@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
 import 'package:matricmate/data/repositories/exam/test_repository.dart';
 import 'package:matricmate/features/exam/models/result_model.dart';
+import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/features/exam/models/test_model.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 
@@ -35,9 +36,8 @@ class ChapterTestController extends GetxController {
     chapterId.value = args['chapter_id'] ?? 0;
     chapterNumber.value = args['chapter_number'] ?? 0;
     grade.value = args['grade'] ?? 9;
-    isCommon.value = args['is_common'] == true ||
-        title.value.toLowerCase() == 'sat' ||
-        title.value.toLowerCase() == 'english';
+    isCommon.value =
+        SubjectModel.usesSectionsFromArgs(args, title: title.value);
 
     loadGradeTests(subjectId.value, grade.value);
 

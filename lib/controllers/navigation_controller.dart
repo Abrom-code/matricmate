@@ -117,6 +117,7 @@ class NavigationController extends GetxController {
         }
       }
       unawaited(TipsAndNewsController.instance.loadLocalData());
+      unawaited(TipsAndNewsController.instance.syncRemote());
     }
   }
 

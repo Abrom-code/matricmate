@@ -36,11 +36,13 @@ class SubjectModeModal extends StatelessWidget {
         ? '${stream[0].toUpperCase()}${stream.substring(1)} Stream'
         : 'Secondary Stream';
 
-    final notesSubtitle = subject.isCommon
+    final usesSections = subject.usesSectionsLayout;
+
+    final notesSubtitle = usesSections
         ? 'Section summaries, revision guides & formula sheets'
         : 'Chapter notes & summaries for Grades 9 – 12';
 
-    final testsSubtitle = subject.isCommon
+    final testsSubtitle = usesSections
         ? 'Section-by-section practice tests and timed quizzes'
         : 'Chapter and full-grade tests for Grades 9 – 12';
 
@@ -76,6 +78,7 @@ class SubjectModeModal extends StatelessWidget {
             'title': subject.name,
             'id': subject.id,
             'is_common': subject.isCommon,
+            'uses_sections': usesSections,
           },
         );
       },
@@ -96,6 +99,7 @@ class SubjectModeModal extends StatelessWidget {
             'title': subject.name,
             'id': subject.id,
             'is_common': subject.isCommon,
+            'uses_sections': usesSections,
           },
         );
       },

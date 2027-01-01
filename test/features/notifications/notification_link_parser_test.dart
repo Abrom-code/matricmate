@@ -1,5 +1,8 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:matricmate/features/notifications/services/notification_link_parser.dart';
+import 'package:matricmate/routes/app_routes.dart';
 
 void main() {
   group('NotificationLinkParser', () {
@@ -188,6 +191,13 @@ void main() {
       expect(clean, r'Q1: Solve \Delta > 0 with A https://t.me/matric_et!');
     });
 
+    test('stripTags cleanly strips markdown, spaced tags, and HTML breaks', () {
+      const text =
+          '# Update<br>[ b ]Bold[/ b ] **markdown** ~~old~~ [ color = red ]Notice[/ color ]';
+      final clean = NotificationLinkParser.stripTags(text);
+      expect(clean, 'Update Bold markdown old Notice');
+    });
+
     // ── 9. extractPrimaryLink and extractAllLinks ──────────────────────────
 
     test('extractPrimaryLink finds first link in text', () {
@@ -249,6 +259,211 @@ void main() {
         },
       );
       expect(payloadLink?.actionButtonLabel, 'Start Bot');
+    });
+
+    test('parses Activate Premium links and route aliases cleanly', () {
+      const bbcode =
+          'Unlock all exams: [a href="/premium"]Activate Premium[/a]';
+      final link = NotificationLinkParser.extractPrimaryLink(bbcode);
+      expect(link, isNotNull);
+      expect(link?.url, '/premium');
+      expect(link?.isPremiumUpgrade, isTrue);
+      expect(link?.actionButtonLabel, 'Activate Premium');
+
+      final bare = NotificationLinkParser.extractPrimaryLink('[a]/premium[/a]');
+      expect(bare?.isPremiumUpgrade, isTrue);
+      expect(bare?.actionButtonLabel, 'Activate Premium');
+
+      final pricing = NotificationLinkParser.extractPrimaryLink(
+        '[a href="pricing"][/a]',
+      );
+      expect(pricing?.isPremiumUpgrade, isTrue);
+      expect(pricing?.actionButtonLabel, 'Activate Premium');
+
+      final custom = NotificationLinkParser.extractPrimaryLink(
+        '[a href="matricet://premium"]Buy Now[/a]',
+      );
+      expect(custom?.isPremiumUpgrade, isTrue);
+      expect(custom?.actionButtonLabel, 'Buy Now');
+    });
+
+    testWidgets('launchLink navigates to Buy Premium screen on /premium link',
+        (tester) async {
+      Get.reset();
+      addTearDown(Get.reset);
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/',
+          getPages: [
+            GetPage(
+              name: '/',
+              page: () => const Scaffold(body: Text('Notification Panel')),
+            ),
+            GetPage(
+              name: Routes.premium,
+              page: () => const Scaffold(body: Text('Buy Premium Screen')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await NotificationLinkParser.launchLink('/premium');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Buy Premium Screen'), findsOneWidget);
+    });
+
+    test('parses challenge: links and extracts challengeId cleanly', () {
+      const bbcode =
+          'Compete now: [a href="challenge:c3755407-2323-4bdf-b51e-34055034e654"]Open Challenge[/a]';
+      final link = NotificationLinkParser.extractPrimaryLink(bbcode);
+      expect(link, isNotNull);
+      expect(link?.url, 'challenge:c3755407-2323-4bdf-b51e-34055034e654');
+      expect(link?.isChallenge, isTrue);
+      expect(link?.challengeId, 'c3755407-2323-4bdf-b51e-34055034e654');
+      expect(link?.actionButtonLabel, 'Open Challenge');
+
+      final bare = NotificationLinkParser.extractPrimaryLink(
+        '[a]challenge:472cc662-d47a-4a09-811d-b64e22f48edc[/a]',
+      );
+      expect(bare?.isChallenge, isTrue);
+      expect(bare?.challengeId, '472cc662-d47a-4a09-811d-b64e22f48edc');
+      expect(bare?.actionButtonLabel, 'Open Challenge');
+
+      final piped = NotificationLinkParser.extractPrimaryLink(
+        '[a]Join Challenge|challenge:c3755407-2323-4bdf-b51e-34055034e654[/a]',
+      );
+      expect(piped?.isChallenge, isTrue);
+      expect(piped?.challengeId, 'c3755407-2323-4bdf-b51e-34055034e654');
+      expect(piped?.actionButtonLabel, 'Join Challenge');
+
+      final markdown = NotificationLinkParser.extractPrimaryLink(
+        'Tap [Open Challenge](challenge:c3755407-2323-4bdf-b51e-34055034e654)',
+      );
+      expect(markdown?.isChallenge, isTrue);
+      expect(markdown?.challengeId, 'c3755407-2323-4bdf-b51e-34055034e654');
+      expect(markdown?.actionButtonLabel, 'Open Challenge');
+
+      final deepLink = NotificationLinkParser.extractPrimaryLink(
+        '[a href="matricet://challenge/abc_123"]Enter Round[/a]',
+      );
+      expect(deepLink?.isChallenge, isTrue);
+      expect(deepLink?.challengeId, 'abc_123');
+      expect(deepLink?.actionButtonLabel, 'Enter Round');
+
+      final genericTab = NotificationLinkParser.extractPrimaryLink(
+        '[a href="/challenge-home"][/a]',
+      );
+      expect(genericTab?.isChallenge, isTrue);
+      expect(genericTab?.challengeId, isNull);
+      expect(genericTab?.actionButtonLabel, 'Open Challenge');
+    });
+
+    testWidgets(
+        'launchLink routes challenge:<id> to ChallengeDetailScreen and /challenge-home to navigationMenu',
+        (tester) async {
+      Get.reset();
+      addTearDown(Get.reset);
+
+      String? openedChallengeId;
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/',
+          getPages: [
+            GetPage(
+              name: '/',
+              page: () => const Scaffold(body: Text('Notification Detail')),
+            ),
+            GetPage(
+              name: Routes.challengeDetail,
+              page: () {
+                final args = Get.arguments as Map<String, dynamic>? ?? {};
+                openedChallengeId = args['challenge_id']?.toString();
+                return Scaffold(
+                  body: Text('Challenge Detail: $openedChallengeId'),
+                );
+              },
+            ),
+            GetPage(
+              name: Routes.navigationMenu,
+              page: () => const Scaffold(body: Text('Main Navigation')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await NotificationLinkParser.launchLink(
+        'challenge:c3755407-2323-4bdf-b51e-34055034e654',
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Challenge Detail: c3755407-2323-4bdf-b51e-34055034e654'),
+        findsOneWidget,
+      );
+
+      await NotificationLinkParser.launchLink('/challenge-home');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Main Navigation'), findsOneWidget);
+    });
+
+    test('parses Activate Now button payloads and activate aliases cleanly', () {
+      final fromPayload = NotificationLinkParser.extractPrimaryLink(
+        'Unlock all subjects today!',
+        payload: {
+          'url': '/premium',
+          'button_text': 'Activate Now',
+          'action': 'activate_premium',
+        },
+      );
+      expect(fromPayload, isNotNull);
+      expect(fromPayload?.isPremiumUpgrade, isTrue);
+      expect(fromPayload?.url, '/premium');
+      expect(fromPayload?.actionButtonLabel, 'Activate Now');
+
+      final activateRoute = NotificationLinkParser.extractPrimaryLink(
+        '[a href="/activate-now"][/a]',
+      );
+      expect(activateRoute?.isPremiumUpgrade, isTrue);
+      expect(activateRoute?.actionButtonLabel, 'Activate Now');
+
+      final activateTag = NotificationLinkParser.extractPrimaryLink(
+        '[a href="/premium"]Activate Now[/a]',
+      );
+      expect(activateTag?.isPremiumUpgrade, isTrue);
+      expect(activateTag?.actionButtonLabel, 'Activate Now');
+    });
+
+    testWidgets('launchLink navigates to Buy Premium screen on /activate-now',
+        (tester) async {
+      Get.reset();
+      addTearDown(Get.reset);
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/',
+          getPages: [
+            GetPage(
+              name: '/',
+              page: () => const Scaffold(body: Text('Notification Detail')),
+            ),
+            GetPage(
+              name: Routes.premium,
+              page: () => const Scaffold(body: Text('Activate Premium Screen')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await NotificationLinkParser.launchLink('/activate-now');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Activate Premium Screen'), findsOneWidget);
     });
   });
 }

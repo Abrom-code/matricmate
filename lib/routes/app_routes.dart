@@ -64,6 +64,7 @@ class Routes {
 
   // challenges
   static const challengeHome = '/challenge-home';
+  static const challengeDetail = '/challenge-detail';
   static const challengeAttempt = '/challenge-attempt';
   static const challengeLeaderboard = '/challenge-leaderboard';
   static const challengeArchive = '/challenge-archive';

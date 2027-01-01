@@ -909,6 +909,91 @@ void main() {
         expect(find.text('Retry'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'TipsAndNewsScreen renders single unified filter bar and filters across All, News, Tips, Saved, Unread',
+      (tester) async {
+        Get.reset();
+        final newsUnread = TipsAndNewsModel(
+          id: 201,
+          title: 'Entrance Exam Date',
+          content: 'Date announcement',
+          category: 'news',
+          isRead: false,
+          createdAt: DateTime(2026, 12, 28),
+        );
+        final tipReadSaved = TipsAndNewsModel(
+          id: 202,
+          title: 'Pomodoro Study Plan',
+          content: 'Study technique',
+          category: 'tip',
+          isRead: true,
+          isUserPinned: true,
+          createdAt: DateTime(2026, 12, 25),
+        );
+
+        final repo = FakeTipsAndNewsRepository()
+          ..localItems = [newsUnread, tipReadSaved]
+          ..remoteItems = [newsUnread, tipReadSaved];
+
+        final ctrl = TipsAndNewsController(
+          repository: repo,
+          isAuthenticated: () => true,
+        );
+        await ctrl.loadLocalData();
+        Get.put<TipsAndNewsController>(ctrl);
+
+        await tester.pumpWidget(
+          const GetMaterialApp(home: TipsAndNewsScreen()),
+        );
+        await tester.pump();
+
+        // Single unified bar: no redundant "All Items" secondary bar
+        final filterBar = find.byKey(const Key('tips_news_filter_bar'));
+        expect(filterBar, findsOneWidget);
+        expect(find.text('All Items'), findsNothing);
+
+        Finder tabText(String label) => find.descendant(
+          of: filterBar,
+          matching: find.text(label),
+        );
+
+        expect(tabText('All'), findsOneWidget);
+        expect(tabText('News'), findsOneWidget);
+        expect(tabText('Tips'), findsOneWidget);
+        expect(tabText('Saved'), findsOneWidget);
+        expect(tabText('Unread'), findsOneWidget);
+
+        // Initially shows both items
+        expect(find.text('Entrance Exam Date'), findsOneWidget);
+        expect(find.text('Pomodoro Study Plan'), findsOneWidget);
+
+        await tester.tap(tabText('News'));
+        await tester.pumpAndSettle();
+        expect(find.text('Entrance Exam Date'), findsOneWidget);
+        expect(find.text('Pomodoro Study Plan'), findsNothing);
+
+        await tester.tap(tabText('Tips'));
+        await tester.pumpAndSettle();
+        expect(find.text('Entrance Exam Date'), findsNothing);
+        expect(find.text('Pomodoro Study Plan'), findsOneWidget);
+
+        await tester.tap(tabText('Saved'));
+        await tester.pumpAndSettle();
+        expect(find.text('Entrance Exam Date'), findsNothing);
+        expect(find.text('Pomodoro Study Plan'), findsOneWidget);
+
+        await tester.tap(tabText('Unread'));
+        await tester.pumpAndSettle();
+        expect(find.text('Entrance Exam Date'), findsOneWidget);
+        expect(find.text('Pomodoro Study Plan'), findsNothing);
+
+        await tester.tap(tabText('All'));
+        await tester.pumpAndSettle();
+        expect(find.text('Entrance Exam Date'), findsOneWidget);
+        expect(find.text('Pomodoro Study Plan'), findsOneWidget);
+      },
+    );
   });
 }
 

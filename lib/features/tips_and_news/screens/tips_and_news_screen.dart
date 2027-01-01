@@ -237,85 +237,90 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
           ),
           child: Column(
             children: [
-              // ── Tab Header ──────────────────────────────────────────────
+              // ── Unified Filter Tabs (All, News, Tips | Saved, Unread) ────
               Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                color: dark ? AppColors.darkCard : Colors.white,
+                key: const Key('tips_news_filter_bar'),
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: dark ? AppColors.darkCard : Colors.white,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: dark
+                          ? AppColors.darkBorder
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                ),
                 child: Obx(() {
                   final current = controller.selectedTab.value;
+                  final activeSub = controller.subFilter.value;
                   final total = controller.allItems.length;
                   final news = controller.newsCount;
                   final tips = controller.tipsCount;
-
-                  return Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: dark ? AppColors.dark : const Color(0xFFF1F5F9),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      children: [
-                        _buildTabItem(
-                          title: 'All',
-                          count: total,
-                          isSelected: current == TipsNewsTab.all,
-                          dark: dark,
-                          onTap: () => controller.selectTab(TipsNewsTab.all),
-                        ),
-                        _buildTabItem(
-                          title: 'News',
-                          count: news,
-                          isSelected: current == TipsNewsTab.news,
-                          dark: dark,
-                          onTap: () => controller.selectTab(TipsNewsTab.news),
-                        ),
-                        _buildTabItem(
-                          title: 'Tips',
-                          count: tips,
-                          isSelected: current == TipsNewsTab.tips,
-                          dark: dark,
-                          onTap: () => controller.selectTab(TipsNewsTab.tips),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-              ),
-
-              // ── Quick Sub-Filter Chips (All, Saved, Unread) ──────────────
-              Container(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                color: dark ? AppColors.darkCard : Colors.white,
-                child: Obx(() {
-                  final activeSub = controller.subFilter.value;
                   final savedTotal = controller.savedCount;
                   final unreadTotal = controller.unreadCount.value;
 
                   return SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
                     child: Row(
                       children: [
-                        _buildSubFilterChip(
-                          label: 'All Items',
-                          icon: null,
-                          isSelected: activeSub == TipsNewsSubFilter.all,
+                        _buildFilterTab(
+                          label: 'All',
+                          count: total,
+                          isSelected: current == TipsNewsTab.all &&
+                              activeSub == TipsNewsSubFilter.all,
                           dark: dark,
-                          onTap: () =>
-                              controller.selectSubFilter(TipsNewsSubFilter.all),
+                          activeColor: AppColors.primary,
+                          onTap: () => controller.setFilter(TipsNewsTab.all),
                         ),
                         const SizedBox(width: 8),
-                        _buildSubFilterChip(
+                        _buildFilterTab(
+                          label: 'News',
+                          icon: Iconsax.volume_high_copy,
+                          count: news,
+                          isSelected: current == TipsNewsTab.news &&
+                              activeSub == TipsNewsSubFilter.all,
+                          dark: dark,
+                          activeColor: const Color(0xFF0284C7),
+                          onTap: () => controller.setFilter(TipsNewsTab.news),
+                        ),
+                        const SizedBox(width: 8),
+                        _buildFilterTab(
+                          label: 'Tips',
+                          icon: Iconsax.lamp_on_copy,
+                          count: tips,
+                          isSelected: current == TipsNewsTab.tips &&
+                              activeSub == TipsNewsSubFilter.all,
+                          dark: dark,
+                          activeColor: const Color(0xFFD97706),
+                          onTap: () => controller.setFilter(TipsNewsTab.tips),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 20,
+                          margin: const EdgeInsets.symmetric(horizontal: 10),
+                          color: dark
+                              ? AppColors.darkBorder
+                              : const Color(0xFFE2E8F0),
+                        ),
+                        _buildFilterTab(
                           label: 'Saved',
                           icon: Icons.bookmark_rounded,
                           count: savedTotal,
                           isSelected: activeSub == TipsNewsSubFilter.saved,
                           dark: dark,
                           activeColor: const Color(0xFFF59E0B),
-                          onTap: () => controller
-                              .selectSubFilter(TipsNewsSubFilter.saved),
+                          onTap: () => controller.setFilter(
+                            TipsNewsTab.all,
+                            sub: TipsNewsSubFilter.saved,
+                          ),
                         ),
                         const SizedBox(width: 8),
-                        _buildSubFilterChip(
+                        _buildFilterTab(
                           label: 'Unread',
                           icon: Icons.circle,
                           iconSize: 7,
@@ -323,16 +328,16 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                           isSelected: activeSub == TipsNewsSubFilter.unread,
                           dark: dark,
                           activeColor: const Color(0xFFEF4444),
-                          onTap: () => controller
-                              .selectSubFilter(TipsNewsSubFilter.unread),
+                          onTap: () => controller.setFilter(
+                            TipsNewsTab.all,
+                            sub: TipsNewsSubFilter.unread,
+                          ),
                         ),
                       ],
                     ),
                   );
                 }),
               ),
-
-              const SizedBox(height: 6),
 
               // ── Feed List View ──────────────────────────────────────────────
             Expanded(
@@ -360,9 +365,11 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                               child: Icon(
                                 controller.subFilter.value == TipsNewsSubFilter.saved
                                     ? Icons.bookmark_border_rounded
-                                    : controller.selectedTab.value == TipsNewsTab.tips
-                                        ? Iconsax.lamp_on_copy
-                                        : Iconsax.volume_high_copy,
+                                    : controller.subFilter.value == TipsNewsSubFilter.unread
+                                        ? Icons.done_all_rounded
+                                        : controller.selectedTab.value == TipsNewsTab.tips
+                                            ? Iconsax.lamp_on_copy
+                                            : Iconsax.volume_high_copy,
                                 size: 38,
                                 color: dark ? AppColors.darkGrey : AppColors.textSecondary,
                               ),
@@ -394,7 +401,9 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
                                       ? 'Try adjusting your search terms'
                                       : controller.subFilter.value == TipsNewsSubFilter.saved
                                           ? 'Tap the bookmark icon on any tip or news to save it here for quick review.'
-                                          : 'Check back soon! New tips and news will appear here when published.',
+                                          : controller.subFilter.value == TipsNewsSubFilter.unread
+                                              ? "You've read all available tips and news."
+                                              : 'Check back soon! New tips and news will appear here when published.',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 13,
@@ -434,7 +443,7 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
 
                   return ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                     children: [
                       _buildSectionHeader(
                         title: 'Pinned Announcements',
@@ -521,7 +530,7 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
 
                 return ListView.builder(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   itemCount: itemCount,
                   itemBuilder: (context, index) {
                     if (index == paginated.length) {
@@ -606,150 +615,88 @@ class _TipsAndNewsScreenState extends State<TipsAndNewsScreen> {
     }
   }
 
-  Widget _buildTabItem({
-    required String title,
-    required int count,
-    required bool isSelected,
-    required bool dark,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          HapticFeedback.lightImpact();
-          onTap();
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeInOut,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? (dark ? const Color(0xFF262626) : Colors.white)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: isSelected
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: dark ? 0.3 : 0.06),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  color: isSelected
-                      ? AppColors.primary
-                      : (dark ? AppColors.darkGrey : AppColors.textSecondary),
-                ),
-              ),
-              if (count > 0) ...[
-                const SizedBox(width: 5),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? AppColors.primary.withValues(alpha: 0.15)
-                        : (dark ? Colors.white10 : const Color(0xFFE2E8F0)),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    '$count',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: isSelected
-                          ? AppColors.primary
-                          : (dark ? AppColors.darkGrey : AppColors.textSecondary),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSubFilterChip({
+  Widget _buildFilterTab({
     required String label,
     IconData? icon,
     double iconSize = 13,
-    int? count,
+    required int count,
     required bool isSelected,
     required bool dark,
-    Color? activeColor,
+    required Color activeColor,
     required VoidCallback onTap,
   }) {
-    final effectiveColor = activeColor ?? AppColors.primary;
     final bg = isSelected
-        ? effectiveColor.withValues(alpha: dark ? 0.22 : 0.12)
+        ? activeColor
         : (dark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9));
     final fg = isSelected
-        ? effectiveColor
-        : (dark ? AppColors.darkGrey : AppColors.textSecondary);
+        ? Colors.white
+        : (dark ? const Color(0xFFCBD5E1) : const Color(0xFF475569));
+    final iconColor = isSelected ? Colors.white : activeColor;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(22),
         onTap: () {
           HapticFeedback.lightImpact();
           onTap();
         },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7.5),
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(22),
             border: Border.all(
               color: isSelected
-                  ? effectiveColor.withValues(alpha: 0.45)
-                  : Colors.transparent,
+                  ? activeColor
+                  : (dark ? AppColors.darkBorder : const Color(0xFFE2E8F0)),
               width: 1,
             ),
+            boxShadow: isSelected
+                ? [
+                    BoxShadow(
+                      color: activeColor.withValues(alpha: dark ? 0.3 : 0.22),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: iconSize, color: fg),
-                const SizedBox(width: 5),
+                Icon(icon, size: iconSize, color: iconColor),
+                const SizedBox(width: 6),
               ],
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 12.5,
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
                   color: fg,
                 ),
               ),
-              if (count != null && count > 0) ...[
-                const SizedBox(width: 5),
+              if (count > 0) ...[
+                const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                   decoration: BoxDecoration(
                     color: isSelected
-                        ? effectiveColor.withValues(alpha: 0.2)
+                        ? Colors.white.withValues(alpha: 0.22)
                         : (dark ? Colors.white10 : const Color(0xFFE2E8F0)),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text(
                     '$count',
                     style: TextStyle(
-                      fontSize: 10,
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      color: fg,
+                      color: isSelected
+                          ? Colors.white
+                          : (dark ? AppColors.darkGrey : AppColors.textSecondary),
                     ),
                   ),
                 ),

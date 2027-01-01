@@ -182,6 +182,17 @@ class TipsAndNewsController extends GetxController {
     subFilter.value = filter;
   }
 
+  /// Applies both category tab and status sub-filter in a single update for the
+  /// unified filter bar.
+  void setFilter(
+    TipsNewsTab tab, {
+    TipsNewsSubFilter sub = TipsNewsSubFilter.all,
+  }) {
+    displayLimit.value = pageSize;
+    selectedTab.value = tab;
+    subFilter.value = sub;
+  }
+
   void updateSearch(String val) {
     displayLimit.value = pageSize;
     searchQuery.value = val;

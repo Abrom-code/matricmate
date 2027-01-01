@@ -115,10 +115,12 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Live Now'), findsOneWidget);
+    expect(find.text('Live'), findsOneWidget);
     expect(find.text('Live Mechanics Round'), findsOneWidget);
-    expect(find.text('45 mins • 25 questions'), findsOneWidget);
+    expect(find.text('45 mins'), findsOneWidget);
     expect(find.text('Start challenge'), findsOneWidget);
+    expect(find.text('Live Now'), findsNothing);
+    expect(find.text('All Streams'), findsNothing);
   });
 
   testWidgets('ChallengeDetailScreen shows scheduled challenge clearly',
@@ -151,9 +153,10 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Scheduled'), findsNWidgets(2));
+    expect(find.text('Scheduled'), findsOneWidget);
     expect(find.text('Upcoming Organic Quiz'), findsOneWidget);
     expect(find.text('Starts in '), findsOneWidget);
+    expect(find.text('Natural Stream'), findsNothing);
   });
 
   testWidgets(
@@ -191,12 +194,12 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Closed'), findsOneWidget);
     expect(find.text('Closed Genetics Challenge'), findsOneWidget);
-    expect(find.text('18 / 20 correct'), findsOneWidget);
+    expect(find.text('30 mins'), findsOneWidget);
     expect(find.text('Review'), findsOneWidget);
     expect(find.text('Redo'), findsOneWidget);
-    expect(find.text('View Standings'), findsOneWidget);
+    expect(find.text('All Streams'), findsNothing);
+    expect(find.text('Browse All Challenges'), findsNothing);
   });
 
   testWidgets(
@@ -268,7 +271,8 @@ void main() {
 
     expect(navigatedId, equals('ch-123'));
     expect(find.text('National Math Challenge'), findsOneWidget);
-    expect(find.text('Closed'), findsOneWidget);
+    expect(find.text('60 mins'), findsOneWidget);
+    expect(find.text('All Streams'), findsNothing);
   });
 
   testWidgets(

@@ -1139,6 +1139,26 @@ class DatabaseService extends GetxController {
     );
   }
 
+  Future<Map<String, int>> getDownloadedChallengeQuestionCounts() async {
+    final db = await database;
+    try {
+      final rows = await db.rawQuery(
+        'SELECT set_id, COUNT(*) AS cnt FROM local_challenge_questions GROUP BY set_id',
+      );
+      final counts = <String, int>{};
+      for (final r in rows) {
+        final sid = r['set_id']?.toString() ?? '';
+        final cnt = (r['cnt'] as num?)?.toInt() ?? 0;
+        if (sid.isNotEmpty && cnt > 0) {
+          counts[sid] = cnt;
+        }
+      }
+      return counts;
+    } catch (_) {
+      return {};
+    }
+  }
+
   Future<bool> isChallengeDownloaded(String challengeId, {String? setId}) async {
     final db = await database;
     final ids = [challengeId, if (setId != null && setId.isNotEmpty) setId];

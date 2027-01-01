@@ -204,6 +204,7 @@ void main() {
         );
         expect(AppHelperFunctions.getSubjectImage('English'), AppImages.english);
         expect(AppHelperFunctions.getSubjectImage('SAT'), AppImages.sat);
+        expect(AppHelperFunctions.getSubjectImage('Aptitude'), AppImages.sat);
         expect(AppHelperFunctions.getSubjectImage('Physics'), AppImages.physics);
         expect(
           AppHelperFunctions.getSubjectImage('Something Else'),

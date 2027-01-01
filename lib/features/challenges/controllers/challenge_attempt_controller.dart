@@ -7,6 +7,7 @@ import 'package:matricmate/common/widgets/loaders/full_screen_loader.dart';
 import 'package:matricmate/controllers/navigation_controller.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_archive_controller.dart';
+import 'package:matricmate/features/challenges/controllers/challenge_card_controller.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
 import 'package:matricmate/data/repositories/challenge/challenge_repository.dart';
 import 'package:matricmate/features/challenges/models/challenge_question_model.dart';
@@ -61,6 +62,7 @@ class ChallengeAttemptController extends GetxController
   Timer? _timer;
   int _timeSpentSeconds = 0;
   bool _isPaused = false;
+  bool _isCompletedOrSubmitted = false;
 
   // ── Passage States ──────────────────────────────────────────────────────────
   final isFullScreenPassage = false.obs;
@@ -277,14 +279,13 @@ class ChallengeAttemptController extends GetxController
       if (msg.contains('already_submitted') ||
           msg.contains('invalid_or_completed_attempt') ||
           msg.contains('already completed')) {
-        if (Get.isRegistered<ChallengeHomeController>()) {
-          ChallengeHomeController.instance.markAttemptedOrPracticed(challengeId);
-          ChallengeHomeController.instance.clearInProgress(challengeId);
-        }
-        if (Get.isRegistered<ChallengeArchiveController>()) {
-          ChallengeArchiveController.instance.markAttemptedOrPracticed(challengeId);
-          ChallengeArchiveController.instance.clearInProgress(challengeId);
-        }
+        _isCompletedOrSubmitted = true;
+        unawaited(_clearChallengeProgress());
+        ChallengeCardController.notifyChallengeCompleted(
+          challengeId: challengeId,
+          setId: setId,
+          questionCount: questions.isNotEmpty ? questions.length : null,
+        );
         ToastHelper.info(
           'You have already completed this challenge.',
         );
@@ -362,29 +363,30 @@ class ChallengeAttemptController extends GetxController
     _isPaused = true;
     _timer?.cancel();
     _timer = null;
+    if (_isCompletedOrSubmitted || isSubmitting.value) return;
     _saveActiveTimeSpent();
     _markStatusInProgress();
   }
 
   /// Resumes time counting when the user returns to the challenge.
   void resumeTimer() {
-    if (isSubmitting.value) return;
+    if (isSubmitting.value || _isCompletedOrSubmitted) return;
     _isPaused = false;
     _startTimer();
   }
 
   void _markStatusInProgress() {
-    if (isRedo) return;
+    if (isRedo || _isCompletedOrSubmitted || isSubmitting.value) return;
     if (Get.isRegistered<ChallengeHomeController>()) {
       ChallengeHomeController.instance.markInProgress(challengeId);
     }
-    if (Get.isRegistered<ChallengeArchiveController>()) {
-      ChallengeArchiveController.instance.markInProgress(challengeId);
-    }
+    ChallengeArchiveController.forEachActive((aCtrl) {
+      aCtrl.markInProgress(challengeId);
+    });
   }
 
   Future<void> _saveActiveTimeSpent() async {
-    if (isRedo) return;
+    if (isRedo || _isCompletedOrSubmitted || isSubmitting.value) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt('challenge_time_spent_$challengeId', _timeSpentSeconds);
@@ -411,9 +413,9 @@ class ChallengeAttemptController extends GetxController
     if (Get.isRegistered<ChallengeHomeController>()) {
       ChallengeHomeController.instance.clearInProgress(challengeId);
     }
-    if (Get.isRegistered<ChallengeArchiveController>()) {
-      ChallengeArchiveController.instance.clearInProgress(challengeId);
-    }
+    ChallengeArchiveController.forEachActive((aCtrl) {
+      aCtrl.clearInProgress(challengeId);
+    });
   }
 
   void _onTimeExpired() {
@@ -613,19 +615,19 @@ class ChallengeAttemptController extends GetxController
       await Future.delayed(const Duration(milliseconds: 100));
       await WidgetsBinding.instance.endOfFrame;
 
+      _isCompletedOrSubmitted = true;
+
       try {
-        if (Get.isRegistered<ChallengeHomeController>()) {
-          final hCtrl = ChallengeHomeController.instance;
-          hCtrl.markAttemptedOrPracticed(challengeId);
-          hCtrl.downloadedIds.add(challengeId);
-          unawaited(hCtrl.refreshAttemptStates());
-        }
-        if (Get.isRegistered<ChallengeArchiveController>()) {
-          final aCtrl = ChallengeArchiveController.instance;
-          aCtrl.markAttemptedOrPracticed(challengeId);
-          aCtrl.downloadedIds.add(challengeId);
-          unawaited(aCtrl.refreshAttemptStates());
-        }
+        final submittedCount =
+            reviewQuestions.isNotEmpty ? reviewQuestions.length : questions.length;
+        ChallengeCardController.notifyChallengeCompleted(
+          challengeId: challengeId,
+          setId: setId,
+          questionCount: submittedCount,
+          score: score,
+          totalQuestions: reviewQuestions.isNotEmpty ? reviewQuestions.length : null,
+          markDownloaded: reviewQuestions.isNotEmpty,
+        );
       } catch (_) {}
 
       final isChallengeLive = !isRedo &&
@@ -667,6 +669,12 @@ class ChallengeAttemptController extends GetxController
       await WidgetsBinding.instance.endOfFrame;
       final msg = e.toString().toLowerCase();
       if (msg.contains('already_submitted')) {
+        _isCompletedOrSubmitted = true;
+        ChallengeCardController.notifyChallengeCompleted(
+          challengeId: challengeId,
+          setId: setId,
+          questionCount: questions.isNotEmpty ? questions.length : null,
+        );
         Get.off(
           () => ChallengeReviewScreen(
             title: title,

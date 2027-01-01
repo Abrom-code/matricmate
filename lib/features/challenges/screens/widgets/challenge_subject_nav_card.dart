@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:iconsax_flutter/iconsax_flutter.dart';
+import 'package:matricmate/features/challenges/utils/challenge_subject_helper.dart';
 import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/constants/sizes.dart';
@@ -28,7 +29,9 @@ class ChallengeSubjectNavCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = customTitle ?? subject?.name ?? 'Subject';
+    final title = ChallengeSubjectHelper.displaySubjectName(
+      customTitle ?? subject?.name,
+    );
     final icon = customIcon ?? Iconsax.book_copy;
     final accent = customAccentColor ?? AppColors.primary;
 

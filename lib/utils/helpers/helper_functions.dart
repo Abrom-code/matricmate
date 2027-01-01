@@ -367,6 +367,7 @@ class AppHelperFunctions {
       case 'english':
         return AppImages.english;
       case 'sat':
+      case 'aptitude':
         return AppImages.sat;
       default:
         return AppImages.unknownBook;

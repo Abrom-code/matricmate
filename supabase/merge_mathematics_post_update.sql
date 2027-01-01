@@ -63,7 +63,8 @@ SET
 FROM public.tests t
 WHERE q.test_id = t.id
   AND t.subject_id = 7
-  AND t.type IN ('entrance', 'model');
+  AND t.type IN ('entrance', 'model')
+  AND q.subject_id IS DISTINCT FROM 3;
 
 UPDATE public.tests
 SET
@@ -77,6 +78,24 @@ UPDATE public.notes SET chapter_number = 1 WHERE id = 131 AND subject_id = 3 AND
 UPDATE public.notes SET chapter_number = 4 WHERE id = 132 AND subject_id = 3 AND COALESCE(chapter_number, 0) = 0;
 UPDATE public.notes SET chapter_number = 5 WHERE id = 133 AND subject_id = 3 AND COALESCE(chapter_number, 0) = 0;
 UPDATE public.notes SET chapter_number = 1 WHERE id = 135 AND subject_id = 3 AND COALESCE(chapter_number, 0) = 0;
+
+-- Preserve user note_ratings on duplicate Social notes before deleting them
+DO $$
+BEGIN
+    IF to_regclass('public.note_ratings') IS NOT NULL THEN
+        EXECUTE $sql$
+            INSERT INTO public.note_ratings (user_id, note_id, rating, created_at, updated_at)
+            SELECT nr.user_id, n3.id, nr.rating, nr.created_at, nr.updated_at
+            FROM public.note_ratings nr
+            JOIN public.notes n7 ON nr.note_id = n7.id AND n7.subject_id = 7
+            JOIN public.notes n3
+              ON n3.subject_id = 3
+             AND n3.grade = n7.grade
+             AND TRIM(COALESCE(n3.file_key, '')) = TRIM(COALESCE(n7.file_key, ''))
+            ON CONFLICT (user_id, note_id) DO NOTHING
+        $sql$;
+    END IF;
+END $$;
 
 DELETE FROM public.notes
 WHERE subject_id = 7;
@@ -128,11 +147,18 @@ WHERE t7.subject_id = 7
   )
 ORDER BY t7.id, t3.id;
 
--- Remap test_attempts onto kept Natural test_id
-UPDATE public.test_attempts ta
-SET test_id = m.new_test_id
-FROM _test_remap m
-WHERE ta.test_id = m.old_test_id;
+-- Remap test_attempts onto kept Natural test_id (when table exists remotely)
+DO $$
+BEGIN
+    IF to_regclass('public.test_attempts') IS NOT NULL THEN
+        EXECUTE $sql$
+            UPDATE public.test_attempts ta
+            SET test_id = m.new_test_id
+            FROM _test_remap m
+            WHERE ta.test_id = m.old_test_id
+        $sql$;
+    END IF;
+END $$;
 
 -- Remap question_reports (both question_id and test_id) where a direct match exists
 CREATE TEMP TABLE _question_remap (
@@ -149,12 +175,19 @@ JOIN public.questions q3
  AND TRIM(q3.question_text) = TRIM(q7.question_text)
 ORDER BY q7.id, q3.id;
 
--- Copy bookmarks to mapped questions cleanly (skip if user already bookmarked it)
-INSERT INTO public.bookmarks (user_id, question_id, created_at)
-SELECT b.user_id, qm.new_question_id, b.created_at
-FROM public.bookmarks b
-JOIN _question_remap qm ON b.question_id = qm.old_question_id
-ON CONFLICT (user_id, question_id) DO NOTHING;
+-- Copy bookmarks to mapped questions cleanly (when table exists remotely)
+DO $$
+BEGIN
+    IF to_regclass('public.bookmarks') IS NOT NULL THEN
+        EXECUTE $sql$
+            INSERT INTO public.bookmarks (user_id, question_id, created_at)
+            SELECT b.user_id, qm.new_question_id, b.created_at
+            FROM public.bookmarks b
+            JOIN _question_remap qm ON b.question_id = qm.old_question_id
+            ON CONFLICT (user_id, question_id) DO NOTHING
+        $sql$;
+    END IF;
+END $$;
 
 UPDATE public.question_reports qr
 SET question_id = qm.new_question_id
@@ -183,7 +216,8 @@ UPDATE public.subjects
 SET
     name = 'Mathematics',
     is_common = true,
-    is_natural = false
+    is_natural = false,
+    updated_at = NOW()
 WHERE id = 3;
 
 -- Remove old Social Maths subject row

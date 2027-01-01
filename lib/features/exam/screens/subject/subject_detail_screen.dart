@@ -167,10 +167,10 @@ class SubjectDetailScreen extends StatelessWidget {
                 icon: Iconsax.book_1_copy,
                 iconGradient: const [AppColors.primary, Color(0xFF00796B)],
                 title: 'Tests',
-                subtitle: subject.isCommon
+                subtitle: subject.usesSectionsLayout
                     ? 'Section and practice tests'
                     : 'Chapter and grade based tests',
-                chips: subject.isCommon
+                chips: subject.usesSectionsLayout
                     ? const ['All Sections', 'Section Tests']
                     : const ['Grades 9 – 12', 'Chapter Tests'],
                 isDownloaded: subject.isDownloaded,
@@ -186,6 +186,7 @@ class SubjectDetailScreen extends StatelessWidget {
                             'title': subject.name,
                             'id': subject.id,
                             'is_common': subject.isCommon,
+                            'uses_sections': subject.usesSectionsLayout,
                           },
                         )
                     : () => ctrl.downloadSubject(subject.name, subject.id),

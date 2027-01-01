@@ -2,6 +2,7 @@ import 'package:get/get.dart';
 import 'package:matricmate/data/repositories/exam/chapter_repository.dart';
 import 'package:matricmate/features/exam/models/chapter_model.dart';
 import 'package:matricmate/features/exam/models/chapter_progress_model.dart';
+import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 
 class ChapterController extends GetxController {
@@ -21,6 +22,8 @@ class ChapterController extends GetxController {
 
   late String title;
   late int subjectId;
+
+  /// True for flat section-based subjects (e.g. SAT, English) rather than Grades 9–12.
   late bool isCommon;
 
   @override
@@ -30,9 +33,7 @@ class ChapterController extends GetxController {
     final args = Get.arguments ?? {};
     title = args['title'] ?? 'Default Title';
     subjectId = args['id'] ?? 0;
-    isCommon = args['is_common'] == true ||
-        title.toLowerCase() == 'sat' ||
-        title.toLowerCase() == 'english';
+    isCommon = SubjectModel.usesSectionsFromArgs(args, title: title);
 
     loadSubjectChapters(subjectId);
   }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:get/get.dart';
 import 'package:matricmate/common/widgets/dialogs/download_progress_dialog.dart';
 import 'package:matricmate/data/repositories/notes/notes_repository.dart';
+import 'package:matricmate/features/exam/models/subject_model.dart';
 import 'package:matricmate/features/notes/models/note_model.dart';
 import 'package:matricmate/features/notes/services/note_download_service.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
@@ -49,9 +50,7 @@ class NotesController extends GetxController {
     final args = Get.arguments ?? {};
     title = args['title'] ?? args['subject'] ?? 'Subject Notes';
     subjectId = args['id'] ?? args['subject_id'] ?? 0;
-    isCommon = args['is_common'] == true ||
-        title.toLowerCase() == 'sat' ||
-        title.toLowerCase() == 'english';
+    isCommon = SubjectModel.usesSectionsFromArgs(args, title: title);
 
     loadSubjectNotes();
   }
@@ -459,6 +458,7 @@ class NotesController extends GetxController {
         'subject_title': title,
         'subject_id': subjectId,
         'is_common': isCommon,
+        'uses_sections': isCommon,
       },
     );
   }

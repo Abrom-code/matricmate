@@ -348,24 +348,25 @@ class AppHelperFunctions {
   }
 
   static String getSubjectImage(String subject) {
-    switch (subject) {
-      case 'Biology':
+    final lower = subject.trim().toLowerCase();
+    if (lower.contains('math')) return AppImages.maths;
+
+    switch (lower) {
+      case 'biology':
         return AppImages.biology;
-      case 'Chemistry':
+      case 'chemistry':
         return AppImages.chemistry;
-      case 'Physics':
+      case 'physics':
         return AppImages.physics;
-      case 'Natural Maths' || 'Social Maths':
-        return AppImages.maths;
-      case 'History':
+      case 'history':
         return AppImages.history;
-      case 'Geography':
+      case 'geography':
         return AppImages.geography;
-      case 'Economics':
+      case 'economics':
         return AppImages.economics;
-      case 'English':
+      case 'english':
         return AppImages.english;
-      case 'SAT':
+      case 'sat':
         return AppImages.sat;
       default:
         return AppImages.unknownBook;

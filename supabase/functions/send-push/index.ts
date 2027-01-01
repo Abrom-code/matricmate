@@ -728,6 +728,7 @@ async function handlePaymentStatus(body: PaymentStatusBody) {
   if (user?.fcm_token) {
     const data: Record<string, string> = {
       type: "payment",
+      user_id: body.user_id,
       status: body.status,
       notification_id: String(inserted?.id ?? ""),
       title,
@@ -756,6 +757,89 @@ interface AnnouncementBody {
   created_by?: string | null;
   skip_db?: boolean;
   save_to_db?: boolean;
+}
+
+function buildFcmDataPayload(params: {
+  notifType: string;
+  insertedId?: number | string | null;
+  targetStatus?: string | null;
+  userId?: string | null;
+  title: string;
+  body: string;
+  payload?: Record<string, unknown> | null;
+}): Record<string, string> {
+  const customData = sanitizeFcmData(params.payload);
+  return {
+    type: params.notifType,
+    ...(params.insertedId != null ? { notification_id: String(params.insertedId) } : {}),
+    ...(params.targetStatus ? { target_status: params.targetStatus } : {}),
+    ...(params.userId ? { user_id: params.userId } : {}),
+    title: params.title,
+    body: params.body,
+    ...customData,
+  };
+}
+
+async function dispatchFcmByAudience(params: {
+  audienceType: string;
+  targetStream?: string | null;
+  targetStatus?: string | null;
+  userId?: string | null;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+}): Promise<Record<string, unknown>> {
+  try {
+    if (params.audienceType === "user" && params.userId) {
+      const supabase = getSupabaseClient();
+      const { data: user } = await supabase
+        .from("users")
+        .select("fcm_token")
+        .eq("id", params.userId)
+        .single();
+      const token = user?.fcm_token?.trim();
+      if (!token) {
+        return { total: 0, sent: 0, failed: 0 };
+      }
+      const res = await sendFcmToToken(
+        token,
+        { title: params.title, body: params.body },
+        params.data,
+      );
+      return {
+        total: 1,
+        sent: res.ok ? 1 : 0,
+        failed: res.ok ? 0 : 1,
+        error: (res as any).error,
+        status: (res as any).status,
+      };
+    }
+
+    if (params.audienceType === "stream" && params.targetStream) {
+      return await sendFcmToStream(
+        params.targetStream,
+        { title: params.title, body: params.body },
+        params.data,
+      );
+    }
+
+    if (params.audienceType === "status" && params.targetStatus) {
+      return await sendFcmToStatus(
+        params.targetStatus,
+        { title: params.title, body: params.body },
+        params.data,
+      );
+    }
+
+    return await sendFcmToStream(
+      null,
+      { title: params.title, body: params.body },
+      params.data,
+    );
+  } catch (e: any) {
+    console.error("dispatchFcmByAudience error", e);
+    return { total: 0, sent: 0, failed: 0, error: e.message ?? String(e) };
+  }
 }
 
 async function handleAnnouncement(body: AnnouncementBody) {
@@ -823,18 +907,8 @@ async function handleAnnouncement(body: AnnouncementBody) {
   }
 
   const supabase = getSupabaseClient();
-  let rowUserId: string | null = null;
-  let token: string | null = null;
-
-  if (audienceType === "user" && targetUserId) {
-    rowUserId = targetUserId;
-    const { data: user } = await supabase
-      .from("users")
-      .select("fcm_token")
-      .eq("id", targetUserId)
-      .single();
-    token = user?.fcm_token ?? null;
-  }
+  const rowUserId: string | null =
+    audienceType === "user" && targetUserId ? targetUserId : null;
 
   // Ensure notification type is valid for DB check constraint
   const allowedTypes = ["announcement", "payment", "new_content", "challenge"];
@@ -863,6 +937,19 @@ async function handleAnnouncement(body: AnnouncementBody) {
     body.save_to_db === false ||
     isChallenge;
 
+  // Defer FCM push if notification is scheduled for a future timestamp
+  const scheduledAtRaw = (body as any).scheduled_at || (body.payload as any)?.scheduled_at;
+  const scheduledAtMs = scheduledAtRaw ? Date.parse(String(scheduledAtRaw)) : NaN;
+  const isFutureScheduled = !isNaN(scheduledAtMs) && scheduledAtMs > Date.now();
+  const scheduledAtIso = isFutureScheduled ? new Date(scheduledAtMs).toISOString() : null;
+
+  if (isFutureScheduled && shouldSkipDb) {
+    return {
+      ok: false,
+      error: "Cannot schedule a future notification with skip_db=true",
+    };
+  }
+
   let insertedId: number | string | null = null;
   let dbSkipped = shouldSkipDb;
   let dbSkipReason: string | null = shouldSkipDb
@@ -870,6 +957,7 @@ async function handleAnnouncement(body: AnnouncementBody) {
     : null;
 
   if (!shouldSkipDb) {
+    const nowIso = new Date().toISOString();
     // Build insert payload
     const insertPayload: Record<string, unknown> = {
       user_id: rowUserId,
@@ -878,6 +966,8 @@ async function handleAnnouncement(body: AnnouncementBody) {
       type: notifType,
       target_stream: targetStream,
       ...(targetStatus ? { target_status: targetStatus } : {}),
+      ...(scheduledAtIso ? { scheduled_at: scheduledAtIso } : {}),
+      fcm_dispatched_at: isFutureScheduled ? null : nowIso,
       payload: effectivePayload,
       is_read: false,
     };
@@ -903,6 +993,24 @@ async function handleAnnouncement(body: AnnouncementBody) {
         .single();
       inserted = retry.data;
       insertError = retry.error;
+    }
+
+    if (
+      insertError &&
+      !isFutureScheduled &&
+      ((insertError.message ?? "").toLowerCase().includes("scheduled_at") ||
+        (insertError.message ?? "").toLowerCase().includes("fcm_dispatched_at"))
+    ) {
+      console.warn("Retry immediate insert without scheduled_at/fcm_dispatched_at (migration pending)");
+      delete insertPayload.scheduled_at;
+      delete insertPayload.fcm_dispatched_at;
+      const retryCols = await supabase
+        .from("notifications")
+        .insert(insertPayload)
+        .select("id")
+        .single();
+      inserted = retryCols.data;
+      insertError = retryCols.error;
     }
 
     if (insertError) {
@@ -934,50 +1042,36 @@ async function handleAnnouncement(body: AnnouncementBody) {
   // IMPORTANT: title and body MUST be in the data payload because the student
   // app's background handler reads from message.data['title'] / message.data['body']
   // (the notification field is not accessible in the background isolate on Android).
-  const customData = sanitizeFcmData(effectivePayload);
-  const data: Record<string, string> = {
-    type: notifType,
-    ...(insertedId ? { notification_id: String(insertedId) } : {}),
-    ...(targetStatus ? { target_status: targetStatus } : {}),
+  const data = buildFcmDataPayload({
+    notifType,
+    insertedId,
+    targetStatus,
+    userId: rowUserId,
     title,
     body: notifBody,
-    ...customData,
-  };
-
-  // Defer FCM push if notification is scheduled for a future timestamp
-  const scheduledAtRaw = (body as any).scheduled_at || (body.payload as any)?.scheduled_at;
-  const isFutureScheduled = scheduledAtRaw
-    ? (!isNaN(Date.parse(scheduledAtRaw)) && new Date(scheduledAtRaw).getTime() > Date.now())
-    : false;
+    payload: effectivePayload,
+  });
 
   if (isFutureScheduled) {
-    console.log(`handleAnnouncement: Notification scheduled for future (${scheduledAtRaw}), deferred FCM push.`);
+    console.log(`handleAnnouncement: Notification scheduled for future (${scheduledAtIso}), deferred FCM push.`);
     return {
       ok: true,
       notification_id: insertedId,
       scheduled: true,
-      scheduled_at: scheduledAtRaw,
+      scheduled_at: scheduledAtIso,
       ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
     };
   }
 
-  let fcmResult: Record<string, unknown> = { total: 0, sent: 0, failed: 0 };
-  try {
-    if (audienceType === "user" && token) {
-      const res = await sendFcmToToken(token, { title, body: notifBody }, data);
-      fcmResult = { total: 1, sent: res.ok ? 1 : 0, failed: res.ok ? 0 : 1, error: (res as any).error, status: (res as any).status };
-    } else if (audienceType === "stream" && targetStream) {
-      fcmResult = await sendFcmToStream(targetStream, { title, body: notifBody }, data);
-    } else if (audienceType === "status" && targetStatus) {
-      fcmResult = await sendFcmToStatus(targetStatus, { title, body: notifBody }, data);
-    } else {
-      // Global broadcast to all users
-      fcmResult = await sendFcmToStream(null, { title, body: notifBody }, data);
-    }
-  } catch (e: any) {
-    console.error("handleAnnouncement: FCM dispatch error", e);
-    fcmResult = { total: 0, sent: 0, failed: 0, error: e.message ?? String(e) };
-  }
+  const fcmResult = await dispatchFcmByAudience({
+    audienceType,
+    targetStream,
+    targetStatus,
+    userId: rowUserId,
+    title,
+    body: notifBody,
+    data,
+  });
 
   return {
     ok: true,
@@ -985,6 +1079,108 @@ async function handleAnnouncement(body: AnnouncementBody) {
     ...(dbSkipped ? { db_skipped: true, db_skip_reason: dbSkipReason } : {}),
     fcm: fcmResult,
   };
+}
+
+async function handleDispatchScheduled() {
+  const supabase = getSupabaseClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: dueRows, error } = await supabase
+    .from("notifications")
+    .select("id, user_id, title, body, type, target_stream, target_status, payload, scheduled_at")
+    .not("scheduled_at", "is", null)
+    .lte("scheduled_at", nowIso)
+    .is("fcm_dispatched_at", null)
+    .order("scheduled_at", { ascending: true })
+    .limit(50);
+
+  if (error) {
+    const msg = (error.message ?? "").toLowerCase();
+    if (msg.includes("scheduled_at") || msg.includes("fcm_dispatched_at")) {
+      return { ok: true, dispatched: 0, skipped: true, reason: "migration_pending" };
+    }
+    console.error("handleDispatchScheduled: query failed", error);
+    return { ok: false, error: error.message };
+  }
+
+  if (!dueRows || dueRows.length === 0) {
+    return { ok: true, dispatched: 0 };
+  }
+
+  let dispatched = 0;
+  const results: Array<{ id: number | string; fcm: Record<string, unknown> }> = [];
+
+  for (const row of dueRows) {
+    const dispatchTimestamp = new Date().toISOString();
+    // Atomically claim row so overlapping cron ticks cannot double-send, and update
+    // created_at to delivery time so delta sync & Inbox ordering surface it properly.
+    const { data: claimed, error: claimErr } = await supabase
+      .from("notifications")
+      .update({
+        fcm_dispatched_at: dispatchTimestamp,
+        created_at: dispatchTimestamp,
+      })
+      .eq("id", row.id)
+      .is("fcm_dispatched_at", null)
+      .select("id")
+      .maybeSingle();
+
+    if (claimErr || !claimed) {
+      continue;
+    }
+
+    const rowPayload =
+      row.payload && typeof row.payload === "object"
+        ? (row.payload as Record<string, unknown>)
+        : {};
+    const targetStatusRaw =
+      (row.target_status ?? rowPayload.target_status)?.toString().trim().toLowerCase() ?? "";
+    const targetStatus =
+      targetStatusRaw && targetStatusRaw !== "all" && targetStatusRaw !== "both"
+        ? targetStatusRaw
+        : null;
+    const targetStreamRaw = row.target_stream?.toString().trim().toLowerCase() ?? "";
+    const targetStream =
+      targetStreamRaw &&
+      targetStreamRaw !== "all" &&
+      targetStreamRaw !== "both" &&
+      targetStreamRaw !== "common"
+        ? targetStreamRaw
+        : null;
+    const targetUserId = row.user_id?.toString().trim() || null;
+
+    let audienceType = "all";
+    if (targetUserId) audienceType = "user";
+    else if (targetStream) audienceType = "stream";
+    else if (targetStatus) audienceType = "status";
+
+    const notifType = row.type?.toString() || "announcement";
+    const data = buildFcmDataPayload({
+      notifType,
+      insertedId: row.id,
+      targetStatus,
+      userId: targetUserId,
+      title: row.title,
+      body: row.body,
+      payload: rowPayload,
+    });
+
+    const fcm = await dispatchFcmByAudience({
+      audienceType,
+      targetStream,
+      targetStatus,
+      userId: targetUserId,
+      title: row.title,
+      body: row.body,
+      data,
+    });
+
+    dispatched++;
+    results.push({ id: row.id, fcm });
+  }
+
+  console.log(`handleDispatchScheduled: dispatched ${dispatched} scheduled notification(s)`);
+  return { ok: true, dispatched, results };
 }
 
 // ── Main Entrypoint ───────────────────────────────────────────────────────────
@@ -1036,6 +1232,14 @@ Deno.serve(async (req: Request) => {
 
       case "announcement": {
         const result = await handleAnnouncement(body as unknown as AnnouncementBody);
+        return new Response(JSON.stringify(result), {
+          status: result.ok ? 200 : 400,
+          headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
+        });
+      }
+
+      case "dispatch_scheduled": {
+        const result = await handleDispatchScheduled();
         return new Response(JSON.stringify(result), {
           status: result.ok ? 200 : 400,
           headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

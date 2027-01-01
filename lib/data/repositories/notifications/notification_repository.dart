@@ -6,6 +6,7 @@ import 'package:matricmate/features/notifications/models/notification_model.dart
 import 'package:matricmate/utils/constants/app_timeouts.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -19,6 +20,9 @@ class NotificationRepository {
 
   String? get _currentUid => _supabase.auth.currentUser?.id;
 
+  static const String _bgNotifUserIdKey = 'bg_notif_user_id';
+  static const String _bgNotifEffStatusKey = 'bg_notif_eff_status';
+
   /// Normalizes a student's effective subscription status ('active' | 'pending' | 'inactive').
   /// Expired 'active' accounts are treated as 'inactive'.
   static String effectiveUserStatus({
@@ -31,38 +35,139 @@ class NotificationRepository {
     return 'inactive';
   }
 
+  static Map<String, dynamic>? _extractPayloadMap(Map<String, dynamic> row) {
+    final rawPayload = row['payload'];
+    if (rawPayload is Map) {
+      return Map<String, dynamic>.from(rawPayload);
+    }
+    if (rawPayload is String && rawPayload.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPayload);
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   /// Extracts a normalized `target_status` ('inactive' | 'pending' | 'active')
   /// from either the top-level column or the JSON `payload` map/string.
   static String? extractTargetStatus(Map<String, dynamic> row) {
     String? raw = row['target_status']?.toString();
     if (raw == null || raw.trim().isEmpty) {
-      final rawPayload = row['payload'];
-      Map<String, dynamic>? payloadMap;
-      if (rawPayload is Map) {
-        payloadMap = Map<String, dynamic>.from(rawPayload);
-      } else if (rawPayload is String && rawPayload.trim().isNotEmpty) {
-        try {
-          final decoded = jsonDecode(rawPayload);
-          if (decoded is Map) {
-            payloadMap = Map<String, dynamic>.from(decoded);
-          }
-        } catch (_) {}
-      }
-      raw = payloadMap?['target_status']?.toString();
+      raw = _extractPayloadMap(row)?['target_status']?.toString();
     }
     final clean = raw?.trim().toLowerCase() ?? '';
     if (clean.isEmpty || clean == 'all' || clean == 'both') return null;
     return clean;
   }
 
+  /// Extracts `scheduled_at` (UTC) from either top-level `scheduled_at` or `payload`.
+  static DateTime? extractScheduledAt(Map<String, dynamic> row) {
+    String? raw = row['scheduled_at']?.toString();
+    if (raw == null || raw.trim().isEmpty) {
+      raw = _extractPayloadMap(row)?['scheduled_at']?.toString();
+    }
+    if (raw == null || raw.trim().isEmpty) return null;
+    return DateTime.tryParse(raw.trim())?.toUtc();
+  }
+
+  /// Persists the current user's ID and normalized subscription status so
+  /// Android's headless background FCM isolate can filter notifications offline-safely.
+  static Future<void> persistCachedAuthStatusForBackground({
+    required String userId,
+    required String rawStatus,
+    bool isExpired = false,
+    SharedPreferences? prefsOverride,
+  }) async {
+    try {
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
+      final eff = effectiveUserStatus(rawStatus: rawStatus, isExpired: isExpired);
+      await prefs.setString(_bgNotifUserIdKey, userId.trim());
+      await prefs.setString(_bgNotifEffStatusKey, eff);
+    } catch (_) {}
+  }
+
+  /// Marks the device as explicitly signed out for headless background FCM checks.
+  static Future<void> clearCachedAuthStatusForBackground({
+    SharedPreferences? prefsOverride,
+  }) async {
+    try {
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
+      await prefs.setString(_bgNotifUserIdKey, '');
+      await prefs.remove(_bgNotifEffStatusKey);
+    } catch (_) {}
+  }
+
+  /// Shared foreground/background filter checking `type`, `user_id`, and `target_status`.
+  ///
+  /// When [userId] is `''` (explicitly signed out), user- and status-targeted pushes
+  /// are suppressed. When [userId] is `null` (state not yet cached), only explicit
+  /// `challenge_closed` pushes are suppressed so upgraded installs don't miss alerts.
+  static bool matchesPushTarget({
+    required Map<String, dynamic> data,
+    required String? userId,
+    required String? effectiveStatus,
+  }) {
+    final type = data['type']?.toString().trim().toLowerCase() ?? '';
+    if (type == 'challenge_closed') return false;
+
+    final rawTargetUid = data['user_id']?.toString().trim() ?? '';
+    if (rawTargetUid.isNotEmpty && userId != null) {
+      if (userId.isEmpty || rawTargetUid != userId) return false;
+    }
+
+    final rawTargetStatus =
+        data['target_status']?.toString().trim().toLowerCase() ?? '';
+    if (rawTargetStatus.isNotEmpty &&
+        rawTargetStatus != 'all' &&
+        rawTargetStatus != 'both') {
+      if (userId != null && userId.isEmpty) return false;
+      final eff = effectiveStatus?.trim().toLowerCase() ?? '';
+      if (eff.isNotEmpty && eff != rawTargetStatus) return false;
+    }
+
+    return true;
+  }
+
+  /// Background isolate helper that reads cached auth status and delegates to [matchesPushTarget].
+  static Future<bool> shouldDisplayBackgroundPush({
+    required Map<String, dynamic> data,
+    SharedPreferences? prefsOverride,
+  }) async {
+    String? cachedUid;
+    String? cachedStatus;
+    try {
+      final prefs = prefsOverride ?? await SharedPreferences.getInstance();
+      if (prefs.containsKey(_bgNotifUserIdKey)) {
+        cachedUid = prefs.getString(_bgNotifUserIdKey) ?? '';
+        cachedStatus = prefs.getString(_bgNotifEffStatusKey);
+      }
+    } catch (_) {}
+
+    return matchesPushTarget(
+      data: data,
+      userId: cachedUid,
+      effectiveStatus: cachedStatus,
+    );
+  }
+
   /// Returns true when a remote/push notification applies to [userId],
-  /// [userStream], and [effectiveStatus].
+  /// [userStream], and [effectiveStatus] and is not scheduled for the future.
   static bool matchesAudience({
     required Map<String, dynamic> row,
     required String userId,
     required String userStream,
     required String effectiveStatus,
+    DateTime? now,
   }) {
+    final scheduledAt = extractScheduledAt(row);
+    if (scheduledAt != null &&
+        scheduledAt.isAfter((now ?? DateTime.now()).toUtc())) {
+      return false;
+    }
+
     final rowUserId = row['user_id']?.toString().trim() ?? '';
     if (rowUserId.isNotEmpty) {
       return rowUserId == userId;

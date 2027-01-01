@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/features/notifications/models/notification_model.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Status-Targeted Notification Filtering (Student App)', () {
@@ -162,6 +163,165 @@ void main() {
       expect(notif.targetStatus, equals('inactive'));
       expect(notif.toMap()['target_status'], equals('inactive'));
       expect(notif.copyWith(isRead: true).targetStatus, equals('inactive'));
+    });
+
+    test('matchesAudience blocks future scheduled_at notifications and allows due ones', () {
+      final now = DateTime.utc(2027, 1, 2, 10, 0);
+
+      final futureScheduled = {
+        'id': 60,
+        'user_id': null,
+        'target_stream': null,
+        'target_status': null,
+        'scheduled_at': '2027-01-02T12:00:00Z',
+        'payload': <String, dynamic>{},
+      };
+      expect(
+        NotificationRepository.matchesAudience(
+          row: futureScheduled,
+          userId: 'u1',
+          userStream: 'natural',
+          effectiveStatus: 'active',
+          now: now,
+        ),
+        isFalse,
+      );
+
+      final futurePayloadOnly = {
+        'id': 61,
+        'user_id': null,
+        'target_stream': null,
+        'target_status': null,
+        'payload': {'scheduled_at': '2027-01-02T10:30:00Z'},
+      };
+      expect(
+        NotificationRepository.matchesAudience(
+          row: futurePayloadOnly,
+          userId: 'u1',
+          userStream: 'natural',
+          effectiveStatus: 'inactive',
+          now: now,
+        ),
+        isFalse,
+      );
+
+      final dueScheduled = {
+        'id': 62,
+        'user_id': null,
+        'target_stream': null,
+        'target_status': null,
+        'scheduled_at': '2027-01-02T09:59:00Z',
+        'payload': <String, dynamic>{},
+      };
+      expect(
+        NotificationRepository.matchesAudience(
+          row: dueScheduled,
+          userId: 'u1',
+          userStream: 'natural',
+          effectiveStatus: 'active',
+          now: now,
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+        'background isolate shouldDisplayBackgroundPush honors cached status and offline logout state',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      // 1. Fresh install before auth hydration -> non-closed pushes allowed
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'inactive'},
+          prefsOverride: prefs,
+        ),
+        isTrue,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'challenge_closed'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+
+      // 2. Signed in as active user -> suppresses inactive-only pushes & other user's personal pushes
+      await NotificationRepository.persistCachedAuthStatusForBackground(
+        userId: 'u-active',
+        rawStatus: 'active',
+        prefsOverride: prefs,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'inactive'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'active'},
+          prefsOverride: prefs,
+        ),
+        isTrue,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'payment', 'user_id': 'u-other'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+
+      // 3. Expired active user -> effective status becomes inactive
+      await NotificationRepository.persistCachedAuthStatusForBackground(
+        userId: 'u-expired',
+        rawStatus: 'active',
+        isExpired: true,
+        prefsOverride: prefs,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'inactive'},
+          prefsOverride: prefs,
+        ),
+        isTrue,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'active'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+
+      // 4. Signed out offline -> suppresses status & user-targeted pushes while allowing global broadcasts
+      await NotificationRepository.clearCachedAuthStatusForBackground(
+        prefsOverride: prefs,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement', 'target_status': 'inactive'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'payment', 'user_id': 'u-expired'},
+          prefsOverride: prefs,
+        ),
+        isFalse,
+      );
+      expect(
+        await NotificationRepository.shouldDisplayBackgroundPush(
+          data: {'type': 'announcement'},
+          prefsOverride: prefs,
+        ),
+        isTrue,
+      );
     });
   });
 }

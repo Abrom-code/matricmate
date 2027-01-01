@@ -62,8 +62,10 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
     return;
   }
 
-  final type = message.data['type']?.toString() ?? '';
-  if (type == 'challenge_closed') {
+  final allowed = await NotificationRepository.shouldDisplayBackgroundPush(
+    data: message.data,
+  );
+  if (!allowed) {
     return;
   }
 
@@ -398,28 +400,22 @@ class FcmService {
             ? 'challenge_${type}_$challengeIdStr'
             : 'text_${title}_$body');
 
-    if (type == 'challenge_closed') {
-      debugPrint('[FcmService] Suppressing push notification banner for challenge_closed');
-      return;
-    }
-
     final currentUser = UserController.instance.user.value;
-    final rawTargetStatus =
-        message.data['target_status']?.toString().trim().toLowerCase() ?? '';
-    if (rawTargetStatus.isNotEmpty &&
-        rawTargetStatus != 'all' &&
-        rawTargetStatus != 'both' &&
-        currentUser.id.isNotEmpty) {
-      final effStatus = NotificationRepository.effectiveUserStatus(
-        rawStatus: currentUser.status,
-        isExpired: currentUser.isExpired,
+    final effStatus = currentUser.id.isNotEmpty
+        ? NotificationRepository.effectiveUserStatus(
+            rawStatus: currentUser.status,
+            isExpired: currentUser.isExpired,
+          )
+        : null;
+    if (!NotificationRepository.matchesPushTarget(
+      data: message.data,
+      userId: currentUser.id.isNotEmpty ? currentUser.id : null,
+      effectiveStatus: effStatus,
+    )) {
+      debugPrint(
+        '[FcmService] Suppressing push notification for current user state (status=${effStatus ?? "unknown"})',
       );
-      if (effStatus != rawTargetStatus) {
-        debugPrint(
-          '[FcmService] Suppressing status-targeted push ($rawTargetStatus) for $effStatus user',
-        );
-        return;
-      }
+      return;
     }
 
     if (!_shouldShowBanner(dedupKey)) {

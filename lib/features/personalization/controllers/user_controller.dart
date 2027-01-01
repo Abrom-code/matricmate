@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/data/repositories/authentication/authentication_repository.dart';
+import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/data/repositories/user/user_repository.dart';
 import 'package:matricmate/data/services/device_service.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
@@ -56,6 +57,8 @@ class UserController extends GetxController {
   void onInit() {
     super.onInit();
 
+    ever<UserModel>(user, _syncBackgroundNotificationState);
+
     _authSub = _authRepo.userChanges.listen(
       (authUser) async {
         if (authUser != null) {
@@ -83,6 +86,20 @@ class UserController extends GetxController {
         debugPrint('[UserController] authSub stream caught error: $e');
       },
     );
+  }
+
+  void _syncBackgroundNotificationState(UserModel u) {
+    if (u.id.isEmpty) {
+      unawaited(NotificationRepository.clearCachedAuthStatusForBackground());
+    } else {
+      unawaited(
+        NotificationRepository.persistCachedAuthStatusForBackground(
+          userId: u.id,
+          rawStatus: u.status,
+          isExpired: u.isExpired,
+        ),
+      );
+    }
   }
 
   /// Verifies whether the authenticated user has admin role via Postgres is_admin RPC.

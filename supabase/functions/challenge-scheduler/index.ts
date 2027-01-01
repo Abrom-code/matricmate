@@ -337,11 +337,35 @@ Deno.serve(async (_req: Request) => {
       console.log(`Flipped ${newlyClosed.length} challenges to closed (no notification, no FCM)`);
     }
 
+    // 3. Dispatch any due scheduled admin notifications via send-push
+    let scheduledNotifsResult: Record<string, unknown> | null = null;
+    try {
+      const pushSecret = Deno.env.get("PUSH_WEBHOOK_SECRET") ?? "";
+      const anonOrService =
+        Deno.env.get("SUPABASE_ANON_KEY") || SERVICE_ROLE_KEY;
+      const pushRes = await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(anonOrService ? { Authorization: `Bearer ${anonOrService}` } : {}),
+          ...(pushSecret ? { "x-webhook-secret": pushSecret } : {}),
+        },
+        body: JSON.stringify({ event: "dispatch_scheduled" }),
+        signal: AbortSignal.timeout(15000),
+      });
+      scheduledNotifsResult = await pushRes.json().catch(() => ({
+        status: pushRes.status,
+      }));
+    } catch (schedErr: any) {
+      console.warn("dispatch_scheduled call error:", schedErr?.message ?? schedErr);
+    }
+
     return new Response(
       JSON.stringify({
         success: true,
         live_count: newlyLive?.length ?? 0,
         closed_count: newlyClosed?.length ?? 0,
+        scheduled_notifications: scheduledNotifsResult,
       }),
       { headers: { "Content-Type": "application/json" } },
     );

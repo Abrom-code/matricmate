@@ -7,6 +7,7 @@ import 'package:matricmate/common/widgets/loaders/full_screen_loader.dart';
 import 'package:matricmate/controllers/navigation_controller.dart';
 import 'package:matricmate/data/database/database_service.dart';
 import 'package:matricmate/data/repositories/authentication/authentication_repository.dart';
+import 'package:matricmate/data/repositories/notifications/notification_repository.dart';
 import 'package:matricmate/data/repositories/user/user_repository.dart';
 import 'package:matricmate/data/services/fcm_service.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
@@ -390,6 +391,8 @@ class AuthenticationController extends GetxController
             .unsubscribeAll()
             .timeout(const Duration(seconds: 2))
             .catchError((_) {}),
+        NotificationRepository.clearCachedAuthStatusForBackground()
+            .catchError((_) {}),
       ]).timeout(const Duration(seconds: 4)).catchError((_) => <dynamic>[]);
 
       try {
@@ -443,6 +446,7 @@ class AuthenticationController extends GetxController
       await Future.wait([
         RealtimeService.instance.stop(),
         FcmService.instance.unsubscribeAll(),
+        NotificationRepository.clearCachedAuthStatusForBackground(),
       ]);
 
       // 3. Delete backend data (storage receipts, sessions, local user table)

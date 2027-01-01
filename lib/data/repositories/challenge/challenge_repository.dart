@@ -71,6 +71,45 @@ class ChallengeRepository {
     return list;
   }
 
+  /// Fetches a single challenge by ID regardless of status (`live`, `scheduled`,
+  /// `closed`, `archived`, or `draft`). Returns `null` if no record exists.
+  Future<LeaderboardChallengeModel?> fetchChallengeById(
+    String challengeId,
+  ) async {
+    final cleanId = challengeId.trim();
+    if (cleanId.isEmpty) return null;
+    await _checkConnectivity();
+
+    dynamic row;
+    try {
+      row = await _sb
+          .from('leaderboard_challenges')
+          .select('*, subjects(name), challenge_questions(id), challenge_attempts(count)')
+          .eq('id', cleanId)
+          .maybeSingle()
+          .timeout(AppTimeouts.query);
+    } on PostgrestException catch (_) {
+      try {
+        row = await _sb
+            .from('leaderboard_challenges')
+            .select('*, subjects(name), challenge_questions(id)')
+            .eq('id', cleanId)
+            .maybeSingle()
+            .timeout(AppTimeouts.query);
+      } on PostgrestException catch (_) {
+        row = await _sb
+            .from('leaderboard_challenges')
+            .select('*, subjects(name)')
+            .eq('id', cleanId)
+            .maybeSingle()
+            .timeout(AppTimeouts.query);
+      }
+    }
+
+    if (row == null) return null;
+    return LeaderboardChallengeModel.fromJson(row as Map<String, dynamic>);
+  }
+
   /// Verifies and publishes a draft challenge (Admin only).
   Future<bool> verifyAndPublishChallenge(String challengeId) async {
     try {

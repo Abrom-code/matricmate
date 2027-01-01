@@ -59,15 +59,13 @@ Future<void> main() async {
     publishableKey: supabaseKey,
     httpClient: clockSkewHttpClient,
   );
-  clockSkewHttpClient.sessionProvider =
-      () => Supabase.instance.client.auth.currentSession;
+  clockSkewHttpClient.sessionProvider = () =>
+      Supabase.instance.client.auth.currentSession;
 
   Get.put(AuthenticationRepository());
 
   // Initialize Firebase for FCM Push Notifications
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
 

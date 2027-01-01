@@ -97,12 +97,10 @@ class AuthenticationController extends GetxController
     }
   }
 
-  /// Persisted flag so returning users go straight to Login instead of the
-  /// welcome Sign Up / Login choice screen.
+  /// Unauthenticated auth flow routes where session-drop redirects are skipped.
   static const _unauthenticatedRoutes = <String>{
     '',
     Routes.loading,
-    Routes.authWelcome,
     Routes.signup,
     Routes.signIn,
     Routes.forgotPassword,
@@ -155,9 +153,9 @@ class AuthenticationController extends GetxController
     final user = authRepo.currentUser;
 
     if (user == null) {
-      // Returning users go to Login; new/fresh devices see Sign Up or Login choice.
+      // New users see Signup; returning users (who logged in before) see Login.
       final hasLoggedIn = deviceStorage.read<bool>(_kHasLoggedInKey) ?? false;
-      Get.offAllNamed(hasLoggedIn ? Routes.signIn : Routes.authWelcome);
+      Get.offAllNamed(hasLoggedIn ? Routes.signIn : Routes.signup);
       return;
     }
 
@@ -475,7 +473,7 @@ class AuthenticationController extends GetxController
       }
 
       AppFullScreenLoader.stopLoading();
-      Get.offAllNamed(Routes.authWelcome);
+      Get.offAllNamed(Routes.signIn);
     } catch (e) {
       AppFullScreenLoader.stopLoading();
       throw AppExceptionHandler.handle(e);

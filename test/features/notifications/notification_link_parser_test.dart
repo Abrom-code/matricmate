@@ -362,11 +362,12 @@ void main() {
     });
 
     testWidgets(
-        'launchLink routes challenge:<id> in-app without throwing Could not open link',
+        'launchLink routes challenge:<id> to ChallengeDetailScreen and /challenge-home to navigationMenu',
         (tester) async {
       Get.reset();
       addTearDown(Get.reset);
 
+      String? openedChallengeId;
       await tester.pumpWidget(
         GetMaterialApp(
           initialRoute: '/',
@@ -374,6 +375,16 @@ void main() {
             GetPage(
               name: '/',
               page: () => const Scaffold(body: Text('Notification Detail')),
+            ),
+            GetPage(
+              name: Routes.challengeDetail,
+              page: () {
+                final args = Get.arguments as Map<String, dynamic>? ?? {};
+                openedChallengeId = args['challenge_id']?.toString();
+                return Scaffold(
+                  body: Text('Challenge Detail: $openedChallengeId'),
+                );
+              },
             ),
             GetPage(
               name: Routes.navigationMenu,
@@ -387,7 +398,14 @@ void main() {
       await NotificationLinkParser.launchLink(
         'challenge:c3755407-2323-4bdf-b51e-34055034e654',
       );
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Challenge Detail: c3755407-2323-4bdf-b51e-34055034e654'),
+        findsOneWidget,
+      );
+
+      await NotificationLinkParser.launchLink('/challenge-home');
       await tester.pumpAndSettle();
 
       expect(find.text('Main Navigation'), findsOneWidget);

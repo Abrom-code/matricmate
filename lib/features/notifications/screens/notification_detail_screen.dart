@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:matricmate/common/widgets/appbar/modern_appbar.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
+import 'package:matricmate/data/repositories/challenge/challenge_repository.dart';
 import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
 import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/notifications/controllers/notifications_controller.dart';
@@ -14,9 +15,7 @@ import 'package:matricmate/features/notifications/services/notification_link_par
 import 'package:matricmate/features/notifications/services/notification_navigator.dart';
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
-import 'package:matricmate/utils/helpers/challenge_access_helper.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 class NotificationDetailScreen extends StatefulWidget {
   const NotificationDetailScreen({
@@ -35,9 +34,7 @@ class NotificationDetailScreen extends StatefulWidget {
 
 class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
   bool _isNavigating = false;
-  bool _isLoadingChallenge = false;
   LeaderboardChallengeModel? _loadedChallenge;
-  Future<void>? _challengeFetchFuture;
 
   AppNotification get notification => widget.notification;
 
@@ -77,7 +74,7 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     super.initState();
     _loadedChallenge = widget.initialChallenge;
     if (_loadedChallenge == null && _isChallengeNotification) {
-      _challengeFetchFuture = _fetchChallengeIfPresent();
+      _fetchChallengeIfPresent();
     }
   }
 
@@ -97,46 +94,21 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     if (challengeId != null &&
         challengeId.isNotEmpty &&
         _isChallengeNotification) {
-      // 1. Check local ChallengeHomeController memory cache for 0ms instant sync
       if (Get.isRegistered<ChallengeHomeController>()) {
-        final ctrl = ChallengeHomeController.instance;
-        final inClosed = ctrl.completedChallenges.firstWhereOrNull(
-          (c) => c.id == challengeId || c.setId == challengeId,
-        );
-        if (inClosed != null) {
-          _loadedChallenge = inClosed;
-        } else {
-          final inAvailable = ctrl.availableChallenges.firstWhereOrNull(
-            (c) => c.id == challengeId || c.setId == challengeId,
-          );
-          if (inAvailable != null) {
-            _loadedChallenge = inAvailable;
-          }
-        }
+        _loadedChallenge =
+            ChallengeHomeController.instance.findChallengeById(challengeId);
       }
 
-      if (_loadedChallenge == null) {
-        setState(() => _isLoadingChallenge = true);
-      }
+      if (_loadedChallenge != null) return;
 
       try {
-        final sb = Supabase.instance.client;
-        final row = await sb
-            .from('leaderboard_challenges')
-            .select('*, subjects(name)')
-            .eq('id', challengeId)
-            .maybeSingle();
-        if (row != null && mounted) {
+        final fetched = await ChallengeRepository().fetchChallengeById(challengeId);
+        if (fetched != null && mounted) {
           setState(() {
-            _loadedChallenge = LeaderboardChallengeModel.fromJson(row);
+            _loadedChallenge = fetched;
           });
         }
-      } catch (_) {
-      } finally {
-        if (mounted && _isLoadingChallenge) {
-          setState(() => _isLoadingChallenge = false);
-        }
-      }
+      } catch (_) {}
     }
   }
 
@@ -158,14 +130,12 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
 
     if (_isChallengeNotification) {
       return _TypeVisuals(
-        icon: _isChallengeClosed
-            ? Icons.leaderboard_rounded
-            : Icons.emoji_events_rounded,
+        icon: Icons.emoji_events_rounded,
         color: _isChallengeClosed
-            ? const Color(0xFFD97706) // Trophy Amber / Standings
-            : const Color(0xFF2563EB), // Challenge Royal Blue
+            ? const Color(0xFFD97706)
+            : const Color(0xFF2563EB),
         typeName: _isChallengeClosed
-            ? 'Challenge Standings / Results'
+            ? 'Challenge Completed'
             : 'Challenge / Competition',
       );
     }
@@ -199,23 +169,18 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
 
     try {
       if (_isChallengeNotification) {
-        if (_challengeFetchFuture != null) {
-          await _challengeFetchFuture;
-        }
-
-        if (_isChallengeClosed && (_loadedChallenge?.shouldShowLeaderboard ?? true)) {
-          final challengeId = _resolvedChallengeId ?? _loadedChallenge?.id;
-          if (challengeId != null && challengeId.isNotEmpty) {
-            ChallengeAccessHelper.openLeaderboard(
-              challengeId: challengeId,
-              challengeTitle: _loadedChallenge?.title ?? notification.title,
-              audience: _loadedChallenge?.audience ??
-                  notification.payload['audience']?.toString(),
-            );
-            return;
-          }
-        }
         final targetChallengeId = _resolvedChallengeId ?? _loadedChallenge?.id;
+        if (targetChallengeId != null && targetChallengeId.isNotEmpty) {
+          Get.toNamed(
+            Routes.challengeDetail,
+            arguments: {
+              'challenge_id': targetChallengeId,
+              if (_loadedChallenge != null) 'challenge': _loadedChallenge,
+              'title': _loadedChallenge?.title ?? notification.title,
+            },
+          );
+          return;
+        }
         await NotificationTestOpener.open({
           ...notification.payload,
           if (targetChallengeId != null) 'challenge_id': targetChallengeId,
@@ -310,9 +275,7 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      body: (_isChallengeNotification && _isLoadingChallenge && _loadedChallenge == null)
-          ? const AppCircularLoading(title: 'Loading challenge details...')
-          : SingleChildScrollView(
+      body: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -594,60 +557,32 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
                 width: double.infinity,
                 height: 50,
                 child: ElevatedButton(
-                  onPressed: (_isNavigating || _isLoadingChallenge)
-                      ? null
-                      : _handleAction,
+                  onPressed: _isNavigating ? null : _handleAction,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: _isChallengeClosed
-                        ? const Color(0xFFD97706) // Standings Trophy Amber
-                        : const Color(0xFF2563EB), // Challenge Royal Blue
+                    backgroundColor: const Color(0xFF2563EB),
                     foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: _isChallengeClosed
-                          ? const Color(0xFFD97706)
-                          : const Color(0xFF2563EB),
+                    side: const BorderSide(
+                      color: Color(0xFF2563EB),
                       width: 1.5,
                     ),
-                    disabledBackgroundColor: (_isChallengeClosed
-                            ? const Color(0xFFD97706)
-                            : const Color(0xFF2563EB))
-                        .withValues(alpha: 0.7),
+                    disabledBackgroundColor:
+                        const Color(0xFF2563EB).withValues(alpha: 0.7),
                     disabledForegroundColor: Colors.white70,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  child: (_isNavigating || _isLoadingChallenge)
-                      ? const Row(
+                  child: _isNavigating
+                      ? const AppCircularButtonLoading(color: Colors.white)
+                      : const Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            AppCircularButtonLoading(color: Colors.white),
-                            SizedBox(width: 10),
+                            Icon(Icons.emoji_events_rounded, size: 20),
+                            SizedBox(width: 8),
                             Text(
-                              'Checking Challenge...',
+                              'Open Challenge',
                               style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        )
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              (_isChallengeClosed && (_loadedChallenge?.shouldShowLeaderboard ?? true))
-                                  ? Icons.leaderboard_rounded
-                                  : Icons.emoji_events_rounded,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              (_isChallengeClosed && (_loadedChallenge?.shouldShowLeaderboard ?? true))
-                                  ? 'See Leaderboard'
-                                  : 'Go to Challenge',
-                              style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
                               ),

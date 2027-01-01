@@ -20,7 +20,6 @@ import 'package:matricmate/features/authentication/screens/password_configuratio
 import 'package:matricmate/features/authentication/screens/password_configuration/verify_reset_otp.dart';
 import 'package:matricmate/features/authentication/screens/password_configuration/reset_password.dart';
 import 'package:matricmate/features/authentication/screens/signup/signup.dart';
-import 'package:matricmate/features/authentication/screens/welcome/auth_welcome.dart';
 import 'package:matricmate/features/exam/screens/bookmark/bookmark.dart';
 import 'package:matricmate/features/exam/screens/chapter/chapter.dart';
 import 'package:matricmate/features/exam/screens/tests_list/grade_tests.dart';
@@ -59,7 +58,9 @@ import 'package:matricmate/features/exam/screens/premium/premium.dart';
 import 'package:matricmate/features/exam/screens/premium/payment_verify.dart';
 import 'package:matricmate/features/exam/screens/premium/contact_admin.dart';
 import 'package:matricmate/bindings/challenges/challenge_binding.dart';
+import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/screens/challenge_attempt_screen.dart';
+import 'package:matricmate/features/challenges/screens/challenge_detail_screen.dart';
 import 'package:matricmate/features/challenges/screens/leaderboard_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_archive_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_practice_screen.dart';
@@ -165,10 +166,6 @@ class AppRoutes {
 
     // auth
     GetPage(
-      name: Routes.authWelcome,
-      page: () => const AuthWelcomeScreen(),
-    ),
-    GetPage(
       name: Routes.signup,
       page: () => const SignupScreen(),
       binding: SignupBinding(),
@@ -243,6 +240,19 @@ class AppRoutes {
           Get.find<NavigationController>().selectedIdx.value = 1;
         }
         return const NavigationMenu();
+      },
+      binding: ChallengeBinding(),
+    ),
+    GetPage(
+      name: Routes.challengeDetail,
+      page: () {
+        final args = Get.arguments as Map<String, dynamic>? ?? {};
+        return ChallengeDetailScreen(
+          challengeId:
+              args['challenge_id']?.toString() ?? args['id']?.toString() ?? '',
+          initialChallenge: args['challenge'] as LeaderboardChallengeModel?,
+          fallbackTitle: args['title']?.toString(),
+        );
       },
       binding: ChallengeBinding(),
     ),

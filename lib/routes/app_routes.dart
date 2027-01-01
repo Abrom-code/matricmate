@@ -49,7 +49,6 @@ class Routes {
   static const editProfile = '/edit-profile';
 
   // auth
-  static const authWelcome = '/auth-welcome';
   static const signup = '/signup';
   static const signIn = '/sign-in';
   static const changePassword = '/change-password';
@@ -65,6 +64,7 @@ class Routes {
 
   // challenges
   static const challengeHome = '/challenge-home';
+  static const challengeDetail = '/challenge-detail';
   static const challengeAttempt = '/challenge-attempt';
   static const challengeLeaderboard = '/challenge-leaderboard';
   static const challengeArchive = '/challenge-archive';

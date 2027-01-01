@@ -60,6 +60,18 @@ class ChallengeHomeController extends GetxController {
 
   bool get hasLiveChallenges => availableChallenges.any((c) => c.isLive);
 
+  /// Finds a cached challenge in memory by its ID or question-set ID.
+  LeaderboardChallengeModel? findChallengeById(String challengeId) {
+    final clean = challengeId.trim();
+    if (clean.isEmpty) return null;
+    return availableChallenges.firstWhereOrNull(
+          (c) => c.id == clean || c.setId == clean,
+        ) ??
+        completedChallenges.firstWhereOrNull(
+          (c) => c.id == clean || c.setId == clean,
+        );
+  }
+
   void switchTab(int index) {
     selectedTabIndex.value = index;
   }

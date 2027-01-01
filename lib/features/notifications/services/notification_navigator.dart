@@ -1,15 +1,10 @@
 import 'dart:async';
 
 import 'package:get/get.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:matricmate/bindings/exam/entrance_exams_binding.dart';
 import 'package:matricmate/bindings/exam/grade_test_binding.dart';
 import 'package:matricmate/bindings/exam/test_binding.dart';
 import 'package:matricmate/controllers/navigation_controller.dart';
-import 'package:matricmate/data/repositories/challenge/challenge_repository.dart';
-import 'package:matricmate/features/challenges/controllers/challenge_home_controller.dart';
-import 'package:matricmate/features/challenges/models/challenge_attempt_model.dart';
-import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/exam/controllers/chapter_test_controller.dart';
 import 'package:matricmate/features/exam/controllers/entrance_exams_controller.dart';
 import 'package:matricmate/features/exam/controllers/exam_selection_controller.dart';
@@ -19,9 +14,7 @@ import 'package:matricmate/features/exam/screens/entrance/entrance_exams.dart';
 import 'package:matricmate/features/exam/screens/ready/ready.dart';
 import 'package:matricmate/features/exam/screens/tests_list/chapter_test.dart';
 import 'package:matricmate/features/exam/screens/tests_list/grade_tests.dart';
-import 'package:matricmate/features/personalization/controllers/user_controller.dart';
-import 'package:matricmate/utils/helpers/challenge_access_helper.dart';
-import 'package:matricmate/utils/helpers/toast_helper.dart';
+import 'package:matricmate/routes/app_routes.dart';
 
 /// Handles deep-linking from notifications directly to the target test or challenge.
 class NotificationTestOpener {
@@ -63,121 +56,19 @@ class NotificationTestOpener {
 
   static Future<void> _openChallenge(Map<String, dynamic> data) async {
     final challengeId =
-        data['challenge_id']?.toString() ?? data['id']?.toString();
+        (data['challenge_id'] ?? data['id'])?.toString().trim();
     if (challengeId == null || challengeId.isEmpty) {
       NavigationController.navigateToTab(1);
       return;
     }
 
-    try {
-      final sb = Supabase.instance.client;
-      final row = await sb
-          .from('leaderboard_challenges')
-          .select('*, subjects(name)')
-          .eq('id', challengeId)
-          .maybeSingle();
-
-      if (row == null) {
-        NavigationController.navigateToTab(1);
-        return;
-      }
-
-      final challenge = LeaderboardChallengeModel.fromJson(row);
-      final user = UserController.instance.user.value;
-      final canAccessChallenge = ChallengeAccessHelper.canAccess(
-        challenge: challenge,
-        user: user,
-      );
-      final userStream = user.stream.toLowerCase().trim();
-
-      // 1. Premium Gate (allow free/admin challenges and closed leaderboard routing)
-      if (!canAccessChallenge && !challenge.isClosed && !challenge.isArchived) {
-        NavigationController.navigateToTab(1);
-        return;
-      }
-
-      // 2. Stream Audience Gate
-      final aud = challenge.audience.toLowerCase().trim();
-      if (aud != 'both' && userStream.isNotEmpty && aud != userStream) {
-        NavigationController.navigateToTab(1);
-        ToastHelper.warning(
-          'This challenge is open to ${challenge.audience.toUpperCase()} stream students.',
-        );
-        return;
-      }
-
-      // 3. Check if user already submitted an attempt
-      bool isUserSubmitted = false;
-      if (user.id.isNotEmpty) {
-        final repo = ChallengeRepository();
-        final attemptData = await repo.fetchUserAttempt(
-          challengeId: challenge.id,
-          userId: user.id,
-        );
-        if (attemptData != null &&
-            attemptData['attempt'] is ChallengeAttemptModel) {
-          final attempt = attemptData['attempt'] as ChallengeAttemptModel;
-          if (attempt.isSubmitted) {
-            isUserSubmitted = true;
-          }
-        }
-      }
-
-      // 4. Status Checks:
-      // If closed, archived, or reward notification -> redirect directly to LeaderboardScreen if completed within 3 days
-      if (challenge.isClosed ||
-          challenge.isArchived ||
-          data['type'] == 'challenge_reward' ||
-          data['status'] == 'closed' ||
-          data['status'] == 'archived') {
-        if (challenge.shouldShowLeaderboard) {
-          ChallengeAccessHelper.openLeaderboard(
-            challengeId: challenge.id,
-            challengeTitle: challenge.title,
-            audience: challenge.audience,
-          );
-          return;
-        }
-      }
-
-      // Navigate to Challenges tab (Tab 1 in BottomNavigationBar)
-      NavigationController.navigateToTab(1);
-
-      final homeCtrl = Get.isRegistered<ChallengeHomeController>()
-          ? ChallengeHomeController.instance
-          : Get.put(ChallengeHomeController());
-
-      final isAlreadyListed =
-          homeCtrl.availableChallenges.any((c) => c.id == challenge.id) ||
-          homeCtrl.completedChallenges.any((c) => c.id == challenge.id);
-      if (!isAlreadyListed) {
-        unawaited(homeCtrl.loadAllChallenges(showLoading: false));
-      }
-
-      if ((challenge.isLive || challenge.isScheduled) && !isUserSubmitted) {
-        homeCtrl.switchTab(0);
-        if (challenge.isScheduled && challenge.startsAt != null) {
-          final diff = challenge.startsAt!.difference(DateTime.now());
-          if (!diff.isNegative) {
-            final hours = diff.inHours;
-            final mins = diff.inMinutes % 60;
-            final timeStr = hours > 0 ? '${hours}h ${mins}m' : '${mins}m';
-            ToastHelper.info('This challenge opens in $timeStr. Get ready!');
-          } else {
-            ToastHelper.info('This challenge will open shortly. Get ready!');
-          }
-        }
-      } else {
-        homeCtrl.switchTab(1);
-        if (isUserSubmitted) {
-          ToastHelper.info(
-            'You have already completed this challenge. You can review it here.',
-          );
-        }
-      }
-    } catch (_) {
-      NavigationController.navigateToTab(1);
-    }
+    Get.toNamed(
+      Routes.challengeDetail,
+      arguments: {
+        'challenge_id': challengeId,
+        if (data['title'] != null) 'title': data['title']?.toString(),
+      },
+    );
   }
 
   // ── Chapter test ──────────────────────────────────────────────────────

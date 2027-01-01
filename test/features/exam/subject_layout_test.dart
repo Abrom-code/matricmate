@@ -2,8 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/features/authentication/models/user_model.dart';
+import 'package:matricmate/features/exam/controllers/entrance_exams_controller.dart';
+import 'package:matricmate/features/exam/controllers/exam_selection_controller.dart';
 import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
+import 'package:matricmate/features/exam/controllers/syncing_controller.dart';
+import 'package:matricmate/features/exam/models/result_model.dart';
 import 'package:matricmate/features/exam/models/subject_model.dart';
+import 'package:matricmate/features/exam/models/test_model.dart';
+import 'package:matricmate/features/exam/screens/entrance/entrance_exams.dart';
 import 'package:matricmate/features/exam/screens/subject/widgets/subject_mode_modal.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/constants/app_images.dart';
@@ -21,6 +27,9 @@ class _FakeUserController extends GetxController implements UserController {
   ).obs;
 
   @override
+  final RxBool isAdmin = false.obs;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -31,6 +40,73 @@ class _FakeSubjectsController extends GetxController
 
   @override
   final RxMap<int, int> modelTestNumbers = <int, int>{3: 5, 2: 6}.obs;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeSyncingController extends GetxController
+    implements SyncingController {
+  @override
+  bool isSyncingSubject(int subjectId) => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeEntranceExamsController extends GetxController
+    implements EntranceExamsController {
+  _FakeEntranceExamsController({
+    required this.subjectId,
+    required this.subjectName,
+    List<TestModel>? entrance,
+    List<TestModel>? model,
+  }) {
+    if (entrance != null) entranceTests.assignAll(entrance);
+    if (model != null) modelTests.assignAll(model);
+  }
+
+  @override
+  final int subjectId;
+
+  @override
+  final String subjectName;
+
+  @override
+  final RxList<TestModel> entranceTests = <TestModel>[].obs;
+
+  @override
+  final RxList<TestModel> modelTests = <TestModel>[].obs;
+
+  @override
+  final RxMap<int, bool> testHasQuestions = <int, bool>{}.obs;
+
+  @override
+  final RxMap<int, ResultModel> testResults = <int, ResultModel>{}.obs;
+
+  @override
+  final RxMap<int, int> testQuestionCounts = <int, int>{}.obs;
+
+  @override
+  final RxBool isLoading = false.obs;
+
+  @override
+  final RxBool isSyncing = false.obs;
+
+  @override
+  final RxString selectedStreamFilter = 'all'.obs;
+
+  @override
+  int getCurrentStep(int testId) => 0;
+
+  @override
+  int getMaxStep(int testId) => 60;
+
+  @override
+  int getCorrectAnswers(int testId) => 0;
+
+  @override
+  bool isInProgress(int testId) => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -183,6 +259,105 @@ void main() {
           find.text('Section-by-section practice tests and timed quizzes'),
           findsOneWidget,
         );
+      },
+    );
+  });
+
+  group('EntranceExams stream detection, sorting & filter UI', () {
+    final now = DateTime(2027);
+    final mixedExams = [
+      TestModel(
+        id: 725,
+        subjectId: 3,
+        questionCount: 60,
+        createdAt: now,
+        type: 'entrance',
+        title: '2017 MATHS ENTRANCE EXAM (Natural)',
+        time: 180,
+      ),
+      TestModel(
+        id: 730,
+        subjectId: 3,
+        questionCount: 60,
+        createdAt: now,
+        type: 'entrance',
+        title: '2017 EC MATHS SOCIAL EXAM',
+        time: 180,
+      ),
+      TestModel(
+        id: 805,
+        subjectId: 3,
+        questionCount: 60,
+        createdAt: now,
+        type: 'entrance',
+        title: '2018 Maths Entrance Shared',
+        time: 180,
+      ),
+    ];
+
+    test('detects stream tags and prioritizes matching user stream', () {
+      expect(
+        EntranceExamsController.detectStreamTag('2017 MATHS ENTRANCE EXAM (Natural)'),
+        'natural',
+      );
+      expect(
+        EntranceExamsController.detectStreamTag('2017 EC MATHS SOCIAL EXAM'),
+        'social',
+      );
+      expect(
+        EntranceExamsController.detectStreamTag('2018 Maths Entrance Shared'),
+        isNull,
+      );
+      expect(EntranceExamsController.hasStreamTaggedExams(mixedExams), isTrue);
+
+      final prioritizedForSocial =
+          EntranceExamsController.filterAndPrioritizeByStream(
+            mixedExams,
+            streamFilter: 'all',
+            preferredStream: 'social',
+          );
+      expect(prioritizedForSocial.map((t) => t.id).toList(), [730, 805, 725]);
+
+      final onlySocial = EntranceExamsController.filterAndPrioritizeByStream(
+        mixedExams,
+        streamFilter: 'social',
+      );
+      expect(onlySocial.map((t) => t.id).toList(), [730]);
+    });
+
+    testWidgets(
+      'EntranceExamsScreen shows Natural/Social filter chips and filters interactively',
+      (tester) async {
+        Get.put<SyncingController>(_FakeSyncingController());
+        Get.put<ExamSelectionController>(ExamSelectionController());
+        Get.put<EntranceExamsController>(
+          _FakeEntranceExamsController(
+            subjectId: 3,
+            subjectName: 'Mathematics',
+            entrance: mixedExams,
+            model: const [],
+          ),
+        );
+
+        await tester.pumpWidget(
+          const GetMaterialApp(home: EntranceExamsScreen()),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('All (3)'), findsOneWidget);
+        expect(find.text('Natural (1)'), findsOneWidget);
+        expect(find.text('Social (1)'), findsOneWidget);
+        expect(find.text('2017 EC MATHS SOCIAL EXAM'), findsOneWidget);
+        expect(
+          find.text('2017 MATHS ENTRANCE EXAM (Natural)'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Social (1)'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('2017 EC MATHS SOCIAL EXAM'), findsOneWidget);
+        expect(find.text('2017 MATHS ENTRANCE EXAM (Natural)'), findsNothing);
       },
     );
   });

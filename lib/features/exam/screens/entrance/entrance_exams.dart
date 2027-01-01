@@ -212,181 +212,63 @@ class _ExamList extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = AppHelperFunctions.isDark(context);
 
-    final Widget content;
     if (tests.isEmpty) {
-      content = SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 64.0),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: AppColors.primary
-                      .withValues(alpha: dark ? 0.15 : 0.08),
-                  shape: BoxShape.circle,
+      return RefreshIndicator(
+        color: AppColors.primary,
+        onRefresh: () => SyncingController.instance.syncEntranceExamsForSubject(
+          controller.subjectId,
+          subjectName: controller.subjectName,
+          showUiLoading: false,
+        ),
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 64.0),
+          child: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary
+                        .withValues(alpha: dark ? 0.15 : 0.08),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.assignment_outlined,
+                    size: 40,
+                    color: AppColors.primary,
+                  ),
                 ),
-                child: const Icon(
-                  Icons.assignment_outlined,
-                  size: 40,
-                  color: AppColors.primary,
+                const SizedBox(height: 16),
+                Text(
+                  'No $label Exams Available',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'No $label Exams Available',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 6),
+                const Text(
+                  'Pull down to check for newly added exams.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    height: 1.4,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Pull down to check for newly added exams.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12.5,
-                  height: 1.4,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
-    } else {
-      final user = UserController.instance.user.value;
-      final displayTests = TestAccessHelper.sortForUser(tests, user);
-
-      final isLandscape =
-          MediaQuery.orientationOf(context) == Orientation.landscape;
-
-      final list = ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
-        itemCount: displayTests.length + 1,
-        itemBuilder: (context, index) {
-          // Top count header
-          if (index == 0) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12, left: 2, right: 2),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '$label Papers',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: dark ? AppColors.darkGrey : AppColors.textSecondary,
-                      letterSpacing: 0.2,
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(
-                        alpha: dark ? 0.2 : 0.1,
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '${displayTests.length} tests available',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
-
-          final test = displayTests[index - 1];
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Obx(() {
-              final user = UserController.instance.user.value;
-              final canAccess = TestAccessHelper.canAccess(
-                test: test,
-                user: user,
-              );
-
-              // Subscribe to testResults so tile rebuilds reactively.
-              final _ = controller.testResults[test.id];
-
-              return TestTile(
-                testId: test.id,
-                icon: canAccess ? Iconsax.message_question_copy : Icons.lock,
-                iconColor: canAccess ? AppColors.primary : Colors.amber,
-                currentStep: controller.getCurrentStep(test.id),
-                maxStep: controller.getMaxStep(test.id),
-                correctAnswers: controller.getCorrectAnswers(test.id),
-                isInProgress: controller.isInProgress(test.id),
-                testName: test.title,
-                description: test.description,
-                questionCount:
-                    controller.testQuestionCounts[test.id] ?? test.questionCount,
-                timeMinutes: test.time,
-                isNew: test.isNew,
-                onTap: () {
-                  TestAccessHelper.handleTestTap(
-                    test: test,
-                    user: user,
-                    onQuestionsDownloaded: (hasQuestions, count) {
-                      controller.testHasQuestions[test.id] = hasQuestions;
-                      controller.testQuestionCounts[test.id] = count;
-                    },
-                    onStart: () {
-                      final currentHasQn =
-                          controller.testHasQuestions[test.id] ?? false;
-                      if (!currentHasQn) {
-                        ToastHelper.info('No questions added yet!');
-                        return;
-                      }
-                      final updatedCount =
-                          controller.testQuestionCounts[test.id] ??
-                          test.questionCount;
-                      Get.to(
-                        () => ReadyScreen(
-                          qnCount: updatedCount,
-                          time: test.time,
-                          testId: test.id,
-                          id: 2,
-                          examTitle: test.title,
-                          description: test.description,
-                          subjectName: controller.subjectName,
-                          draft: controller.isInProgress(test.id)
-                              ? controller.testResults[test.id]
-                              : null,
-                        ),
-                      );
-                    },
-                  );
-                },
-              );
-            }),
-          );
-        },
-      );
-
-      content = isLandscape
-          ? Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 600),
-                child: list,
-              ),
-            )
-          : list;
     }
+
+    final showStreamChips =
+        EntranceExamsController.hasStreamTaggedExams(tests);
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
 
     return RefreshIndicator(
       color: AppColors.primary,
@@ -395,7 +277,245 @@ class _ExamList extends StatelessWidget {
         subjectName: controller.subjectName,
         showUiLoading: false,
       ),
-      child: content,
+      child: Obx(() {
+        final user = UserController.instance.user.value;
+        final streamFilter =
+            showStreamChips ? controller.selectedStreamFilter.value : 'all';
+        final streamSorted =
+            EntranceExamsController.filterAndPrioritizeByStream(
+              tests,
+              streamFilter: streamFilter,
+              preferredStream: user.stream,
+            );
+        final displayTests = TestAccessHelper.sortForUser(streamSorted, user);
+
+        final list = ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+          itemCount: displayTests.length + 1,
+          itemBuilder: (context, index) {
+            // Top count header (+ optional Natural/Social filter chips for common subjects)
+            if (index == 0) {
+              final naturalCount = tests
+                  .where(
+                    (t) =>
+                        EntranceExamsController.detectStreamTag(t.title) ==
+                        'natural',
+                  )
+                  .length;
+              final socialCount = tests
+                  .where(
+                    (t) =>
+                        EntranceExamsController.detectStreamTag(t.title) ==
+                        'social',
+                  )
+                  .length;
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12, left: 2, right: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '$label Papers',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: dark
+                                ? AppColors.darkGrey
+                                : AppColors.textSecondary,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withValues(
+                              alpha: dark ? 0.2 : 0.1,
+                            ),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${displayTests.length} tests available',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (showStreamChips) ...[
+                      const SizedBox(height: 10),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _StreamFilterChip(
+                              label: 'All (${tests.length})',
+                              isSelected: streamFilter == 'all',
+                              dark: dark,
+                              onTap: () =>
+                                  controller.selectedStreamFilter.value = 'all',
+                            ),
+                            if (naturalCount > 0) ...[
+                              const SizedBox(width: 8),
+                              _StreamFilterChip(
+                                label: 'Natural ($naturalCount)',
+                                isSelected: streamFilter == 'natural',
+                                dark: dark,
+                                onTap: () =>
+                                    controller.selectedStreamFilter.value =
+                                        'natural',
+                              ),
+                            ],
+                            if (socialCount > 0) ...[
+                              const SizedBox(width: 8),
+                              _StreamFilterChip(
+                                label: 'Social ($socialCount)',
+                                isSelected: streamFilter == 'social',
+                                dark: dark,
+                                onTap: () =>
+                                    controller.selectedStreamFilter.value =
+                                        'social',
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }
+
+            final test = displayTests[index - 1];
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Obx(() {
+                final user = UserController.instance.user.value;
+                final canAccess = TestAccessHelper.canAccess(
+                  test: test,
+                  user: user,
+                );
+
+                // Subscribe to testResults so tile rebuilds reactively.
+                final _ = controller.testResults[test.id];
+
+                return TestTile(
+                  testId: test.id,
+                  icon: canAccess ? Iconsax.message_question_copy : Icons.lock,
+                  iconColor: canAccess ? AppColors.primary : Colors.amber,
+                  currentStep: controller.getCurrentStep(test.id),
+                  maxStep: controller.getMaxStep(test.id),
+                  correctAnswers: controller.getCorrectAnswers(test.id),
+                  isInProgress: controller.isInProgress(test.id),
+                  testName: test.title,
+                  description: test.description,
+                  questionCount:
+                      controller.testQuestionCounts[test.id] ??
+                      test.questionCount,
+                  timeMinutes: test.time,
+                  isNew: test.isNew,
+                  onTap: () {
+                    TestAccessHelper.handleTestTap(
+                      test: test,
+                      user: user,
+                      onQuestionsDownloaded: (hasQuestions, count) {
+                        controller.testHasQuestions[test.id] = hasQuestions;
+                        controller.testQuestionCounts[test.id] = count;
+                      },
+                      onStart: () {
+                        final currentHasQn =
+                            controller.testHasQuestions[test.id] ?? false;
+                        if (!currentHasQn) {
+                          ToastHelper.info('No questions added yet!');
+                          return;
+                        }
+                        final updatedCount =
+                            controller.testQuestionCounts[test.id] ??
+                            test.questionCount;
+                        Get.to(
+                          () => ReadyScreen(
+                            qnCount: updatedCount,
+                            time: test.time,
+                            testId: test.id,
+                            id: 2,
+                            examTitle: test.title,
+                            description: test.description,
+                            subjectName: controller.subjectName,
+                            draft: controller.isInProgress(test.id)
+                                ? controller.testResults[test.id]
+                                : null,
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              }),
+            );
+          },
+        );
+
+        return isLandscape
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 600),
+                  child: list,
+                ),
+              )
+            : list;
+      }),
+    );
+  }
+}
+
+class _StreamFilterChip extends StatelessWidget {
+  const _StreamFilterChip({
+    required this.label,
+    required this.isSelected,
+    required this.dark,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final bool dark;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ChoiceChip(
+      showCheckmark: false,
+      selected: isSelected,
+      onSelected: (_) => onTap(),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+          color: isSelected
+              ? Colors.white
+              : (dark ? AppColors.white : AppColors.textPrimary),
+        ),
+      ),
+      selectedColor: AppColors.primary,
+      backgroundColor: dark ? AppColors.darkCard : Colors.white,
+      side: BorderSide(
+        color: isSelected
+            ? AppColors.primary
+            : (dark ? AppColors.darkBorder : AppColors.borderPrimary),
+      ),
+      visualDensity: VisualDensity.compact,
     );
   }
 }

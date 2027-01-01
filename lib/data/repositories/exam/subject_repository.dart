@@ -398,15 +398,25 @@ class SubjectRepository {
     }
   }
 
-  /// Delete all downloaded content (chapters, tests, questions, passages, images) for a subject
-  Future<void> deleteSubject(int subjectId) async {
+  /// Delete downloaded content (chapters, tests, questions, results, images)
+  /// for [subjectId]. When [deleteNotesMetadata] is true (e.g. a retired subject
+  /// removed remotely), also removes local `notes` rows for that subject.
+  Future<void> deleteSubject(
+    int subjectId, {
+    bool deleteNotesMetadata = false,
+    bool resetSyncPrefs = true,
+  }) async {
     try {
       final db = await _dbService.database;
 
       // 1. Collect image URLs to evict from disk cache
       final questionImageRows = await db.rawQuery(
-        'SELECT image_url, explanation_image_url FROM questions WHERE subject_id = ?',
-        [subjectId],
+        '''
+        SELECT image_url, explanation_image_url FROM questions
+        WHERE subject_id = ?
+           OR test_id IN (SELECT id FROM tests WHERE subject_id = ?)
+        ''',
+        [subjectId, subjectId],
       );
       final Set<String> imageUrls = {};
       for (final row in questionImageRows) {
@@ -416,7 +426,7 @@ class SubjectRepository {
         if (expImg != null && expImg.isNotEmpty) imageUrls.add(expImg);
       }
 
-      // 2. Perform transactional deletion of questions, tests, chapters, results, and reset flags
+      // 2. Perform transactional deletion of questions, tests, chapters, results, and flags
       await db.transaction((txn) async {
         final testRows = await txn.query(
           'tests',
@@ -430,6 +440,11 @@ class SubjectRepository {
           final placeholders = testIds.map((_) => '?').join(',');
           await txn.delete(
             'results',
+            where: 'test_id IN ($placeholders)',
+            whereArgs: testIds,
+          );
+          await txn.delete(
+            'questions',
             where: 'test_id IN ($placeholders)',
             whereArgs: testIds,
           );
@@ -451,6 +466,14 @@ class SubjectRepository {
           whereArgs: [subjectId],
         );
 
+        if (deleteNotesMetadata) {
+          await txn.delete(
+            'notes',
+            where: 'subject_id = ?',
+            whereArgs: [subjectId],
+          );
+        }
+
         await txn.update(
           'subjects',
           {'is_downloaded': 0, 'is_entrance_downloaded': 0},
@@ -464,8 +487,10 @@ class SubjectRepository {
         await AppHelperFunctions.removeCachedImages(imageUrls);
       }
 
-      // 4. Reset sync timestamps so the next sync/download is a full fetch
-      await SyncPrefs.clearAll();
+      // 4. Reset sync timestamps on explicit user uninstall so next download is full
+      if (resetSyncPrefs) {
+        await SyncPrefs.clearAll();
+      }
     } catch (e) {
       throw AppExceptionHandler.handle(e);
     }

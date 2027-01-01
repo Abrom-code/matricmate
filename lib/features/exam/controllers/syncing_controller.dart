@@ -534,6 +534,19 @@ class SyncingController extends GetxController {
     final remoteIds = remote.map((e) => e.id).toSet();
     for (final local in localSubjects) {
       if (!remoteIds.contains(local['id'])) {
+        final removedId = (local['id'] as num?)?.toInt();
+        if (removedId != null) {
+          try {
+            await NotesRepository().deleteAllDownloadedNotesForSubject(
+              removedId,
+            );
+            await _subjectRepo.deleteSubject(
+              removedId,
+              deleteNotesMetadata: true,
+              resetSyncPrefs: false,
+            );
+          } catch (_) {}
+        }
         await _syncRepository.deleteBatch(local);
       }
     }

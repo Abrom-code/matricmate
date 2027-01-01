@@ -22,9 +22,58 @@ class EntranceExamsController extends GetxController {
 
   final RxBool isLoading = false.obs;
   final RxBool isSyncing = false.obs;
+  final RxString selectedStreamFilter = 'all'.obs; // 'all', 'natural', 'social'
 
   late String subjectName;
   late int subjectId;
+
+  static final RegExp _natWord = RegExp(r'\bnatural\b', caseSensitive: false);
+  static final RegExp _socWord = RegExp(r'\bsocial\b', caseSensitive: false);
+
+  /// Extracts `'natural'` or `'social'` from a stream-tagged exam title
+  /// (e.g. `"2017 EC Maths Entrance Exam (Natural)"` or `"2017 Social Aptitude"`).
+  static String? detectStreamTag(String title) {
+    final hasNat = _natWord.hasMatch(title);
+    final hasSoc = _socWord.hasMatch(title);
+    if (hasNat && !hasSoc) return 'natural';
+    if (hasSoc && !hasNat) return 'social';
+    return null;
+  }
+
+  /// True when any exam in [list] has an explicit Natural or Social title tag.
+  static bool hasStreamTaggedExams(List<TestModel> list) =>
+      list.any((t) => detectStreamTag(t.title) != null);
+
+  /// Filters [list] by [streamFilter] (`'all'`, `'natural'`, `'social'`)
+  /// and orders exams matching [preferredStream] first when showing `'all'`.
+  static List<TestModel> filterAndPrioritizeByStream(
+    List<TestModel> list, {
+    required String streamFilter,
+    String? preferredStream,
+  }) {
+    final normFilter = streamFilter.toLowerCase().trim();
+    if (normFilter == 'natural' || normFilter == 'social') {
+      return list.where((t) => detectStreamTag(t.title) == normFilter).toList();
+    }
+
+    final pref = preferredStream?.toLowerCase().trim() ?? '';
+    if (pref != 'natural' && pref != 'social') return list;
+
+    final primary = <TestModel>[];
+    final shared = <TestModel>[];
+    final secondary = <TestModel>[];
+    for (final t in list) {
+      final tag = detectStreamTag(t.title);
+      if (tag == pref) {
+        primary.add(t);
+      } else if (tag == null) {
+        shared.add(t);
+      } else {
+        secondary.add(t);
+      }
+    }
+    return [...primary, ...shared, ...secondary];
+  }
 
   @override
   void onInit() {

@@ -573,9 +573,22 @@ async function handleNewTest(body: NewTestBody) {
     return { ok: false, error: `Subject ${body.subject_id} not found` };
   }
 
-  const targetStream = subject.is_common
+  // Derive stream target: non-common subjects use their stream directly.
+  // For common subjects (e.g. Mathematics, SAT), honor explicit "(Natural)"
+  // or "(Social)" stream tags in test_title before broadcasting to all users.
+  let targetStream: "natural" | "social" | null = subject.is_common
     ? null
     : (subject.is_natural ? "natural" : "social");
+
+  if (subject.is_common && body.title) {
+    const hasNat = /\bnatural\b/i.test(body.title);
+    const hasSoc = /\bsocial\b/i.test(body.title);
+    if (hasNat && !hasSoc) {
+      targetStream = "natural";
+    } else if (hasSoc && !hasNat) {
+      targetStream = "social";
+    }
+  }
 
   const { title, notifBody } = buildNewTestNotificationCopy(
     body.test_type,

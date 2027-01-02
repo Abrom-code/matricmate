@@ -16,6 +16,10 @@ class TipsAndNewsDetailScreen extends StatefulWidget {
 
   final TipsAndNewsModel item;
 
+  static String buildShareText(TipsAndNewsModel item) {
+    return '${item.title}\n\n${item.content}\n\n— via MatricET';
+  }
+
   @override
   State<TipsAndNewsDetailScreen> createState() => _TipsAndNewsDetailScreenState();
 }
@@ -30,9 +34,7 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
 
   void _shareContent() {
     // ignore: deprecated_member_use
-    Share.share(
-      '${widget.item.title}\n\n${widget.item.content}\n\n— via MatricMate',
-    );
+    Share.share(TipsAndNewsDetailScreen.buildShareText(widget.item));
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
@@ -200,7 +202,9 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
                         radius: 16,
                         backgroundColor: isNews ? const Color(0xFF0284C7) : AppColors.primary,
                         child: Text(
-                          item.author.isNotEmpty ? item.author[0].toUpperCase() : 'M',
+                          item.displayAuthor.isNotEmpty
+                              ? item.displayAuthor[0].toUpperCase()
+                              : 'M',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
@@ -222,7 +226,7 @@ class _TipsAndNewsDetailScreenState extends State<TipsAndNewsDetailScreen> {
                               ),
                             ),
                             Text(
-                              item.author,
+                              item.displayAuthor,
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w700,

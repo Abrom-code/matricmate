@@ -485,11 +485,20 @@ void main() {
         expect(find.text('Tip'), findsNothing);
         expect(find.text('Study Tip'), findsOneWidget);
 
-        // Source label, author, and formatted date/time should be displayed
+        // Source label, author (MatricMate normalized to MatricET), and formatted date/time
         final expectedTime = DateFormat('MMM dd, yyyy • h:mm a').format(createdAt);
         expect(find.text('Source'), findsOneWidget);
-        expect(find.text('MatricMate Editorial Team'), findsOneWidget);
+        expect(find.text('MatricET Editorial Team'), findsOneWidget);
+        expect(find.text('MatricMate Editorial Team'), findsNothing);
         expect(find.text(expectedTime), findsOneWidget);
+        expect(
+          TipsAndNewsDetailScreen.buildShareText(item),
+          contains('— via MatricET'),
+        );
+        expect(
+          TipsAndNewsDetailScreen.buildShareText(item),
+          isNot(contains('MatricMate')),
+        );
 
         // Verify Source box & timestamp appear below the article body text
         final contentFinder = find.text('Main article content here.');
@@ -803,7 +812,7 @@ void main() {
                 'title': 'Recovered Study Tip',
                 'content': 'Tip body',
                 'category': 'tip',
-                'author': 'MatricMate Team',
+                'author': 'MatricET Team',
                 'audience': 'both',
                 'is_pinned': false,
                 'is_published': true,

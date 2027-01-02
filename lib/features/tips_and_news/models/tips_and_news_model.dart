@@ -7,7 +7,7 @@ class TipsAndNewsModel {
     required this.content,
     required this.category,
     this.imageUrl,
-    this.author = 'MatricMate Team',
+    this.author = 'MatricET Team',
     this.audience = 'both',
     this.isPinned = false,
     this.isUserPinned = false,
@@ -33,6 +33,17 @@ class TipsAndNewsModel {
   bool get isTip => category.toLowerCase().trim() == 'tip';
   bool get isSaved => isUserPinned;
   bool get isAnyPinned => isPinned || isUserPinned;
+
+  static String normalizeAuthor(String? rawAuthor) {
+    final trimmed = rawAuthor?.trim() ?? '';
+    if (trimmed.isEmpty) return 'MatricET Team';
+    return trimmed.replaceAll(
+      RegExp(r'\bmatric\s*mate\b', caseSensitive: false),
+      'MatricET',
+    );
+  }
+
+  String get displayAuthor => normalizeAuthor(author);
 
   String get formattedDate {
     final now = DateTime.now();
@@ -66,7 +77,7 @@ class TipsAndNewsModel {
       content: json['content']?.toString() ?? '',
       category: (json['category']?.toString() ?? 'news').toLowerCase(),
       imageUrl: json['image_url']?.toString(),
-      author: json['author']?.toString() ?? 'MatricMate Team',
+      author: normalizeAuthor(json['author']?.toString()),
       audience: json['audience']?.toString() ?? 'both',
       isPinned: json['is_pinned'] == true || json['is_pinned'] == 1,
       isUserPinned: json['is_user_pinned'] == true || json['is_user_pinned'] == 1,

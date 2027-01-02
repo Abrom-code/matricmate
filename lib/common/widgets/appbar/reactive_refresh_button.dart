@@ -19,6 +19,8 @@ class ReactiveRefreshButton extends StatefulWidget {
     this.backgroundColor,
     this.onSuccessMessage,
     this.counterClockwise = true,
+    this.padding,
+    this.constraints,
   });
 
   /// Whether a refresh is currently running (e.g. from an RxBool observable).
@@ -53,6 +55,12 @@ class ReactiveRefreshButton extends StatefulWidget {
 
   /// Optional feedback message displayed in a SnackBar on successful completion.
   final String? onSuccessMessage;
+
+  /// Optional custom padding for the underlying [IconButton].
+  final EdgeInsetsGeometry? padding;
+
+  /// Optional custom constraints for the underlying [IconButton].
+  final BoxConstraints? constraints;
 
   @override
   State<ReactiveRefreshButton> createState() => _ReactiveRefreshButtonState();
@@ -173,6 +181,8 @@ class _ReactiveRefreshButtonState extends State<ReactiveRefreshButton>
 
     return IconButton(
       tooltip: activeTooltip,
+      padding: widget.padding,
+      constraints: widget.constraints,
       onPressed: spinning ? null : _handlePress,
       icon: Container(
         width: widget.size,

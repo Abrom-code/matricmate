@@ -9,9 +9,11 @@ class ChallengeOfflineStatusBadge extends StatelessWidget {
   const ChallengeOfflineStatusBadge({
     super.key,
     this.onColoredAppBar = true,
+    this.size = 30,
   });
 
   final bool onColoredAppBar;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -30,8 +32,8 @@ class ChallengeOfflineStatusBadge extends StatelessWidget {
       message: 'Offline mode',
       child: Center(
         child: Container(
-          width: 34,
-          height: 34,
+          width: size,
+          height: size,
           decoration: BoxDecoration(
             color: bgColor,
             shape: BoxShape.circle,
@@ -40,7 +42,7 @@ class ChallengeOfflineStatusBadge extends StatelessWidget {
           child: Center(
             child: Icon(
               Icons.wifi_off_rounded,
-              size: 16,
+              size: size * 0.5,
               color: iconColor,
             ),
           ),

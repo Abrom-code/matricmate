@@ -63,12 +63,18 @@ class _ChallengeArchiveScreenState extends State<ChallengeArchiveScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Obx(() => Text(_ctrl.selectedSubjectTitle)),
+        title: Obx(
+          () => Text(
+            _ctrl.selectedSubjectTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         actions: [
           Obx(
             () => _ctrl.isOffline.value
                 ? const Padding(
-                    padding: EdgeInsets.only(right: 6),
+                    padding: EdgeInsets.only(right: 4),
                     child: ChallengeOfflineStatusBadge(
                       onColoredAppBar: false,
                     ),
@@ -78,7 +84,7 @@ class _ChallengeArchiveScreenState extends State<ChallengeArchiveScreen> {
           Obx(() {
             if (_ctrl.isManualRefreshing.value) {
               return const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16.0),
+                padding: EdgeInsets.symmetric(horizontal: 12.0),
                 child: Center(
                   child: AppCircularButtonLoading(color: AppColors.primary),
                 ),
@@ -86,6 +92,8 @@ class _ChallengeArchiveScreenState extends State<ChallengeArchiveScreen> {
             }
             return IconButton(
               tooltip: 'Refresh',
+              padding: const EdgeInsets.all(6),
+              constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
               icon: const Icon(Icons.refresh_rounded),
               onPressed: () => _ctrl.manualRefresh(),
             );

@@ -1143,4 +1143,102 @@ void main() {
     expect(find.byTooltip('Offline mode'), findsOneWidget);
     expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
   });
+
+  testWidgets(
+      'offline appbar does not overflow on compact 320px and 360px phones',
+      (tester) async {
+    final now = DateTime.now();
+    final challenge = LeaderboardChallengeModel(
+      id: 'ch-offline-compact',
+      setId: 'set-offline-compact',
+      subjectId: 3,
+      subjectName: 'Mathematics',
+      title: 'Offline Compact Challenge',
+      audience: 'natural',
+      startsAt: now.subtract(const Duration(days: 2)),
+      endsAt: now.subtract(const Duration(days: 1)),
+      durationSeconds: 1800,
+      questionCount: 25,
+      status: 'closed',
+      createdAt: now.subtract(const Duration(days: 3)),
+    );
+
+    final errors = <FlutterErrorDetails>[];
+    final prevOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      errors.add(details);
+    };
+
+    try {
+      for (final width in [320.0, 360.0]) {
+        for (final scale in [1.0, 1.25]) {
+          tester.view.physicalSize = Size(width, 640);
+          tester.view.devicePixelRatio = 1.0;
+
+          final fakeHomeCtrl = _FakeUnifiedChallengeHomeController([challenge]);
+          fakeHomeCtrl.isOffline.value = true;
+
+          await tester.pumpWidget(
+            GetMaterialApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: child!,
+              ),
+              home: ChallengeHomeScreen(controllerOverride: fakeHomeCtrl),
+            ),
+          );
+          await tester.pump();
+          final titleSize = tester.getSize(find.text('Challenges'));
+          final subtitleSize = tester.getSize(
+            find.text('Natural Stream Competitions'),
+          );
+          expect(
+            titleSize.width,
+            greaterThanOrEqualTo(80),
+            reason:
+                'Challenges title should stay readable at width=$width scale=$scale',
+          );
+          expect(subtitleSize.height, lessThanOrEqualTo(20));
+
+          final fakeArchiveCtrl = _FakeChallengeArchiveController([challenge]);
+          fakeArchiveCtrl.selectSubject(3);
+          fakeArchiveCtrl.isOffline.value = true;
+
+          await tester.pumpWidget(
+            GetMaterialApp(
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: child!,
+              ),
+              home: ChallengeArchiveScreen(controllerOverride: fakeArchiveCtrl),
+            ),
+          );
+          await tester.pump();
+          final archiveTitleSize = tester.getSize(
+            find.text('Mathematics Challenges'),
+          );
+          expect(
+            archiveTitleSize.width,
+            greaterThanOrEqualTo(120),
+            reason:
+                'Archive title should stay readable at width=$width scale=$scale',
+          );
+        }
+      }
+    } finally {
+      FlutterError.onError = prevOnError;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    }
+
+    expect(
+      errors.where((e) => e.exceptionAsString().contains('overflowed')),
+      isEmpty,
+      reason: errors.map((e) => e.exceptionAsString()).join('\n'),
+    );
+  });
 }

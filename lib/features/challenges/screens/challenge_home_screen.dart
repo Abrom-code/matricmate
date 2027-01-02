@@ -53,6 +53,9 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
   @override
   Widget build(BuildContext context) {
     final dark = AppHelperFunctions.isDark(context);
+    final mediaWidth = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.5);
+    final compactStandings = (mediaWidth / textScale) < 350;
 
     return Scaffold(
       appBar: ModernAppbarWithBuilder(
@@ -62,6 +65,8 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
           if (stream.isEmpty) return const SizedBox.shrink();
           return Text(
             '${stream[0].toUpperCase()}${stream.substring(1)} Stream Competitions',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Color(0xFFD1FAE5),
               fontSize: 11.5,
@@ -79,9 +84,9 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
                   onTap: () => ChallengeAccessHelper.openLeaderboard(),
                   borderRadius: BorderRadius.circular(20),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactStandings ? 8 : 9,
+                      vertical: compactStandings ? 6 : 5,
                     ),
                     decoration: BoxDecoration(
                       color: AppColors.white.withValues(alpha: 0.16),
@@ -91,24 +96,26 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
                         width: 1,
                       ),
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.leaderboard_rounded,
                           size: 14,
                           color: Colors.white,
                         ),
-                        SizedBox(width: 5),
-                        Text(
-                          'Standings',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.2,
+                        if (!compactStandings) ...[
+                          const SizedBox(width: 4),
+                          const Text(
+                            'Standings',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.2,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -116,19 +123,23 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           Obx(
             () => _ctrl.isOffline.value
                 ? const Padding(
-                    padding: EdgeInsets.only(right: 8),
+                    padding: EdgeInsets.only(right: 4),
                     child: ChallengeOfflineStatusBadge(),
                   )
                 : const SizedBox.shrink(),
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 10),
+            padding: const EdgeInsets.only(right: 4),
             child: Obx(
               () => ReactiveRefreshButton(
+                size: 32,
+                iconSize: 16,
+                padding: const EdgeInsets.all(3),
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                 isRefreshing: _ctrl.isRefreshing.value,
                 onRefresh: () =>
                     _ctrl.loadAllChallenges(showLoading: false, isManual: true),

@@ -38,7 +38,7 @@ class PilotExamController extends GetxController {
   final RxBool isRefreshing = false.obs;
   final RxBool isRefreshingSubjects = false.obs;
   final RxMap<int, PilotExamProgress> examProgressMap = <int, PilotExamProgress>{}.obs;
-  final RxString adminStreamFilter = 'all'.obs; // 'all', 'natural', 'social'
+  String _lastUserStream = '';
 
   // ── Download States ────────────────────────────────────────────────────────
   final RxBool isBulkDownloading = false.obs;
@@ -75,7 +75,23 @@ class PilotExamController extends GetxController {
   @override
   void onInit() {
     super.onInit();
+    _lastUserStream = _effectiveStream;
+    ever<UserModel>(UserController.instance.user, (_) {
+      final current = _effectiveStream;
+      if (current != _lastUserStream) {
+        _lastUserStream = current;
+        loadAllExamProgresses();
+        if (selectedExam.value != null) {
+          loadSubjectsForSelectedExam();
+        }
+      }
+    });
     loadPilotExams();
+  }
+
+  String get _effectiveStream {
+    final s = UserController.instance.user.value.stream.toLowerCase().trim();
+    return s == 'social' ? 'social' : 'natural';
   }
 
   PilotExamProgress getProgressForExam(int examId) {
@@ -165,58 +181,85 @@ class PilotExamController extends GetxController {
     }
   }
 
-  /// Computes progress (completed count and score) for all pilot exams.
+  /// Computes progress (completed count, paused count, and score) for all pilot exams.
   Future<void> loadAllExamProgresses() async {
     try {
-      final isAdmin = UserController.instance.isAdmin.value;
-      final userStream = UserController.instance.user.value.stream.toLowerCase().trim();
-      final stream = userStream.isEmpty ? 'natural' : userStream;
+      final stream = _effectiveStream;
 
       for (final exam in pilotExams) {
         final subjects = await _repo.getLocalPilotExamSubjects(
           exam.id,
           stream,
-          includeAllStreams: isAdmin,
         );
         int completed = 0;
+        int inProgress = 0;
         double totalScore = 0.0;
 
         for (final s in subjects) {
           final res = await _testRepo.loadSavedResults(s.testId);
           if (res != null && res.isCompleted) {
             completed++;
-            final total = res.testQuestions.isNotEmpty ? res.testQuestions.length : s.questionCount;
+            final total = res.testQuestions.isNotEmpty
+                ? res.testQuestions.length
+                : s.questionCount;
             if (total > 0) {
               final score = ((res.correctAnswers / total) * 100.0).clamp(0.0, 100.0);
               totalScore += score;
             }
+          } else if (res != null) {
+            inProgress++;
           }
         }
 
         examProgressMap[exam.id] = PilotExamProgress(
           completedSubjects: completed,
-          totalSubjects: subjects.isNotEmpty ? subjects.length : 6,
+          inProgressSubjects: inProgress,
+          totalSubjects: subjects.length,
           totalScore: totalScore,
         );
       }
     } catch (_) {}
   }
 
-  /// Sets stream filter for administrators ('all', 'natural', 'social')
-  void setAdminStreamFilter(String filter) {
-    if (adminStreamFilter.value == filter) return;
-    adminStreamFilter.value = filter;
-    loadSubjectsForSelectedExam();
-  }
-
-
-  /// Selects a pilot exam and loads its 6 subjects based on user stream.
+  /// Selects a pilot exam and loads subjects for the user's stream.
   void selectExam(PilotExamModel exam) {
+    if (selectedExam.value?.id != exam.id) {
+      examSubjects.clear();
+    }
     selectedExam.value = exam;
     loadSubjectsForSelectedExam();
   }
 
-  /// Loads the 6 subjects and checks local completion results.
+  /// Updates cached local progress for the currently selected exam.
+  void _syncSelectedExamProgress() {
+    final exam = selectedExam.value;
+    if (exam == null) return;
+    examProgressMap[exam.id] = PilotExamProgress(
+      completedSubjects: completedSubjectsCount,
+      inProgressSubjects: inProgressSubjectsCount,
+      totalSubjects: examSubjects.length,
+      totalScore: grandTotalScore,
+    );
+  }
+
+  /// Re-reads local results, question counts, and download flags from SQLite.
+  Future<void> refreshLocalStatuses() async {
+    if (examSubjects.isEmpty) {
+      await loadSubjectsForSelectedExam();
+      return;
+    }
+    await _loadSubjectTestMetadata(examSubjects);
+    _syncSelectedExamProgress();
+  }
+
+  /// Applies an in-progress draft immediately when the student pauses an exam.
+  void onSubjectPausedOrUpdated(int testId, ResultModel result) {
+    testResults[testId] = result;
+    testResults.refresh();
+    _syncSelectedExamProgress();
+  }
+
+  /// Loads subjects for the selected pilot exam and checks local completion results.
   Future<void> loadSubjectsForSelectedExam({bool isManual = false}) async {
     final exam = selectedExam.value;
     if (exam == null) return;
@@ -230,23 +273,17 @@ class PilotExamController extends GetxController {
         isLoadingSubjects.value = true;
       }
 
-      final isAdmin = UserController.instance.isAdmin.value;
-      final userStream = UserController.instance.user.value.stream.toLowerCase().trim();
-      final stream = userStream.isEmpty ? 'natural' : userStream;
-
-      // Administrators can preview all subjects or switch between streams
-      final effectiveStream = isAdmin ? adminStreamFilter.value : stream;
-      final includeAll = isAdmin && effectiveStream == 'all';
+      final effectiveStream = _effectiveStream;
 
       // 1. If not manual refresh, load subjects from SQLite immediately for snappy display
       if (!isManual) {
         final subjects = await _repo.getLocalPilotExamSubjects(
           exam.id,
           effectiveStream,
-          includeAllStreams: includeAll,
         );
         examSubjects.assignAll(subjects);
         await _loadSubjectTestMetadata(examSubjects);
+        _syncSelectedExamProgress();
 
         // If cached subjects exist locally, unblock UI immediately
         if (examSubjects.isNotEmpty) {
@@ -263,7 +300,6 @@ class PilotExamController extends GetxController {
           final updated = await _repo.getLocalPilotExamSubjects(
             exam.id,
             effectiveStream,
-            includeAllStreams: includeAll,
           );
           examSubjects.assignAll(updated);
           await _loadSubjectTestMetadata(examSubjects);
@@ -278,11 +314,7 @@ class PilotExamController extends GetxController {
         ToastHelper.warning('No internet connection. Please check your network.');
       }
 
-      examProgressMap[exam.id] = PilotExamProgress(
-        completedSubjects: completedSubjectsCount,
-        totalSubjects: examSubjects.length,
-        totalScore: grandTotalScore,
-      );
+      _syncSelectedExamProgress();
     } catch (e) {
       AppExceptionHandler.handleResponse(e);
     } finally {
@@ -299,6 +331,8 @@ class PilotExamController extends GetxController {
         final result = await _testRepo.loadSavedResults(s.testId);
         if (result != null) {
           testResults[s.testId] = result;
+        } else {
+          testResults.remove(s.testId);
         }
 
         final count = await _testRepo.getActualQuestionCount(s.testId);
@@ -312,12 +346,24 @@ class PilotExamController extends GetxController {
 
   // ── Score & Progress Calculations ──────────────────────────────────────────
 
-  /// Number of completed subjects out of 6
+  /// Number of completed subjects in the current exam
   int get completedSubjectsCount {
     int count = 0;
     for (final s in examSubjects) {
       final res = testResults[s.testId];
       if (res != null && res.isCompleted) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  /// Number of paused / in-progress subjects in the current exam
+  int get inProgressSubjectsCount {
+    int count = 0;
+    for (final s in examSubjects) {
+      final res = testResults[s.testId];
+      if (res != null && !res.isCompleted) {
         count++;
       }
     }
@@ -368,7 +414,7 @@ class PilotExamController extends GetxController {
     return fallbackQnCount > 0 ? fallbackQnCount : 60;
   }
 
-  /// Sum of all completed subject scores (Grand Total out of 600)
+  /// Sum of all completed subject scores (out of examSubjects.length * 100)
   double get grandTotalScore {
     double total = 0.0;
     for (final s in examSubjects) {
@@ -379,6 +425,9 @@ class PilotExamController extends GetxController {
     return total;
   }
 
+  /// Dynamic max grand total score based on added subjects (each worth 100)
+  int get maxTotalScore => examSubjects.length * 100;
+
   /// Composite average percentage across completed subjects
   double get compositePercentage {
     final count = completedSubjectsCount;
@@ -388,15 +437,16 @@ class PilotExamController extends GetxController {
 
   /// Predicted national performance tier
   String get performanceTier {
-    final score = grandTotalScore;
+    final total = examSubjects.length;
     final count = completedSubjectsCount;
 
     if (count == 0) return 'Not Started';
-    if (count < 6) return 'In Progress ($count/6 completed)';
+    if (total > 0 && count < total) return 'In Progress ($count/$total completed)';
 
-    if (score >= 500) return 'Top Tier (High Distinction)';
-    if (score >= 420) return 'Distinction (University Qualified)';
-    if (score >= 350) return 'Satisfactory Pass';
+    final pct = compositePercentage;
+    if (pct >= 83.33) return 'Top Tier (High Distinction)';
+    if (pct >= 70.0) return 'Distinction (University Qualified)';
+    if (pct >= 58.33) return 'Satisfactory Pass';
     return 'Needs Target Revision';
   }
 
@@ -439,16 +489,18 @@ class PilotExamController extends GetxController {
     if (isSubjectDownloaded(testId)) return true;
     if (isSubjectDownloading[testId] == true) return false;
 
-    final isConnected = await NetworkManager.instance.isConnected();
-    if (!isConnected) {
-      if (!silent) {
-        ToastHelper.error('No internet connection. Connect to download exam.');
-      }
-      return false;
-    }
+    isSubjectDownloading[testId] = true;
+    subjectDownloadProgress[testId] = 0.0;
 
     try {
-      isSubjectDownloading[testId] = true;
+      final isConnected = await NetworkManager.instance.isConnected();
+      if (!isConnected) {
+        if (!silent) {
+          ToastHelper.error('No internet connection. Connect to download exam.');
+        }
+        return false;
+      }
+
       subjectDownloadProgress[testId] = 0.05;
       final count = await _repo.downloadSubjectQuestions(
         testId,
@@ -463,6 +515,8 @@ class PilotExamController extends GetxController {
       final finalCount = localCount > 0 ? localCount : count;
       testQuestionCounts[testId] = finalCount;
       testHasQuestions[testId] = hasQn && finalCount > 0;
+      testQuestionCounts.refresh();
+      testHasQuestions.refresh();
 
       if (!silent) {
         if (testHasQuestions[testId] == true) {
@@ -723,6 +777,9 @@ class PilotExamController extends GetxController {
         testResults[testId] != null && !testResults[testId]!.isCompleted
             ? testResults[testId]
             : null;
+    final subjectIdx = examSubjects.indexWhere((s) => s.testId == testId);
+    final subjectPosition = subjectIdx >= 0 ? subjectIdx + 1 : subject.orderIndex;
+    final totalSubjects = examSubjects.isNotEmpty ? examSubjects.length : 1;
 
     TestAccessHelper.handleTestTap(
       test: dummyTest,
@@ -738,14 +795,14 @@ class PilotExamController extends GetxController {
             examTitle:
                 '${selectedExam.value?.title ?? "Pilot Exam"} — ${subject.subjectName}',
             description:
-                'Subject ${subject.orderIndex} of 6 • ${subject.stream.toUpperCase()} STREAM',
+                'Subject $subjectPosition of $totalSubjects • ${subject.stream.toUpperCase()} STREAM',
             subjectName: subject.subjectName,
             forceExamMode: true,
             canPause: true,
           ),
         )?.then((_) {
-          // Auto reload subject results when student returns from the exam
-          loadSubjectsForSelectedExam();
+          // Refresh local statuses when returning from ReadyScreen (without network wait)
+          refreshLocalStatuses();
         });
       },
     );
@@ -769,16 +826,10 @@ class PilotExamController extends GetxController {
 
       // 2. Clear from controller observables
       testResults.remove(subject.testId);
+      testResults.refresh();
 
       // 3. Update exam progress
-      final exam = selectedExam.value;
-      if (exam != null) {
-        examProgressMap[exam.id] = PilotExamProgress(
-          completedSubjects: completedSubjectsCount,
-          totalSubjects: examSubjects.length,
-          totalScore: grandTotalScore,
-        );
-      }
+      _syncSelectedExamProgress();
 
       // 4. Start the exam cleanly from question 1
       await startSubjectExam(subject, user);

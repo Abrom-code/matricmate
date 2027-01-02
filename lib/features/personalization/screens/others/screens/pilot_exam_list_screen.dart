@@ -8,6 +8,7 @@ import 'package:matricmate/features/exam/controllers/pilot_exam_controller.dart'
 import 'package:matricmate/features/exam/models/pilot_exam_model.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/features/personalization/screens/others/screens/pilot_exam_subjects_screen.dart';
+import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
 
@@ -18,7 +19,8 @@ class PilotExamListScreen extends StatefulWidget {
   State<PilotExamListScreen> createState() => _PilotExamListScreenState();
 }
 
-class _PilotExamListScreenState extends State<PilotExamListScreen> {
+class _PilotExamListScreenState extends State<PilotExamListScreen>
+    with RouteAware {
   late final PilotExamController controller;
   DateTime _lastTapTime = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -34,6 +36,26 @@ class _PilotExamListScreenState extends State<PilotExamListScreen> {
         controller.loadPilotExams();
       }
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      appRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void dispose() {
+    appRouteObserver.unsubscribe(this);
+    super.dispose();
+  }
+
+  @override
+  void didPopNext() {
+    controller.loadAllExamProgresses();
   }
 
   @override
@@ -317,7 +339,7 @@ class _PilotExamCard extends StatelessWidget {
                 Text(
                   exam.description.isNotEmpty
                       ? exam.description
-                      : 'Authentic 6-subject simulation matching national matric exam criteria.',
+                      : 'Authentic full-length simulation matching national matric exam criteria.',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: dark ? AppColors.darkGrey : AppColors.textSecondary,

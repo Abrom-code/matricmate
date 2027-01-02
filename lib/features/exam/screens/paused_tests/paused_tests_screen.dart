@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/common/widgets/appbar/appbar.dart';
+import 'package:matricmate/features/exam/controllers/pilot_exam_controller.dart';
 import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
 import 'package:matricmate/features/exam/models/paused_test_info.dart';
 import 'package:matricmate/features/exam/screens/ready/ready.dart';
@@ -138,6 +139,8 @@ class _PausedTestCard extends StatelessWidget {
         return 'Chapter';
       case 'grade':
         return 'Grade';
+      case 'pilot':
+        return 'Pilot';
       default:
         return t.isEmpty ? 'Test' : t;
     }
@@ -159,19 +162,24 @@ class _PausedTestCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () async {
+          final isPilot = info.testType.toLowerCase() == 'pilot';
           await Get.to(
             () => ReadyScreen(
               qnCount: total,
               time: info.testTime,
               testId: draft.testId,
-              id: -1,
+              id: isPilot ? 3 : -1,
               draft: draft,
               examTitle: info.testTitle.isNotEmpty ? info.testTitle : null,
               description: info.testDescription,
+              forceExamMode: isPilot,
             ),
           );
           if (Get.isRegistered<SubjectsController>()) {
             await SubjectsController.instance.loadPausedTests();
+          }
+          if (isPilot && Get.isRegistered<PilotExamController>()) {
+            await PilotExamController.instance.refreshLocalStatuses();
           }
         },
         child: Container(

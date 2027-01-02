@@ -19,13 +19,11 @@
 BEGIN;
 
 UPDATE public.leaderboard_challenges
-SET
-    audience = 'both',
-    updated_at = NOW()
+SET audience = 'both'
 WHERE subject_id = 3
   AND LOWER(COALESCE(audience, '')) IN ('natural', 'social')
-  AND title !~* '\mnatural\M'
-  AND title !~* '\msocial\M';
+  AND COALESCE(title, '') !~* '\mnatural\M'
+  AND COALESCE(title, '') !~* '\msocial\M';
 
 COMMIT;
 

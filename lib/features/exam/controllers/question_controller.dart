@@ -59,6 +59,7 @@ class QuestionController extends GetxController {
 
   /// Flag indicating submission is complete to prevent draft overwrites.
   bool _isSubmitted = false;
+  bool _draftSavedOnPause = false;
   final RxBool isSubmitting = false.obs;
 
   /// Pauses the timer without cancelling it (used when the exit dialog is open).
@@ -313,6 +314,7 @@ class QuestionController extends GetxController {
     if (!isExamMode) {
       isChecked[questionId] = true;
     }
+    _draftSavedOnPause = false;
     _saveDraft();
   }
 
@@ -365,6 +367,13 @@ class QuestionController extends GetxController {
     );
     try {
       await _repo.saveResult(draft);
+      _draftSavedOnPause = true;
+      if (ctrlId == 3 && Get.isRegistered<PilotExamController>()) {
+        Get.find<PilotExamController>().onSubjectPausedOrUpdated(testId, draft);
+      }
+      if (Get.isRegistered<SubjectsController>()) {
+        unawaited(SubjectsController.instance.loadPausedTests());
+      }
     } catch (e) {
       debugPrint('Error saving draft on pause: $e');
     }
@@ -546,7 +555,7 @@ class QuestionController extends GetxController {
   void onClose() {
     _timer?.cancel();
     // Save draft on exit if active, allowed to pause, and not yet submitted
-    if (canPause && testQuestions.isNotEmpty && !_isSubmitted) {
+    if (canPause && testQuestions.isNotEmpty && !_isSubmitted && !_draftSavedOnPause) {
       _saveDraft();
     }
     super.onClose();

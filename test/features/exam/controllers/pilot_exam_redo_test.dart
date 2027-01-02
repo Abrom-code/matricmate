@@ -45,6 +45,31 @@ void main() {
       expect(parsed.subjectName, 'Mathematics');
     });
 
+    test('PilotExamProgress calculates dynamic maxTotalScore and paused state', () {
+      const fiveSubjectsProgress = PilotExamProgress(
+        completedSubjects: 2,
+        inProgressSubjects: 1,
+        totalSubjects: 5,
+        totalScore: 170.0,
+      );
+
+      expect(fiveSubjectsProgress.maxTotalScore, 500);
+      expect(fiveSubjectsProgress.progressFraction, 0.4);
+      expect(fiveSubjectsProgress.isStarted, isTrue);
+      expect(fiveSubjectsProgress.isCompleted, isFalse);
+
+      const pausedOnlyProgress = PilotExamProgress(
+        completedSubjects: 0,
+        inProgressSubjects: 1,
+        totalSubjects: 4,
+        totalScore: 0.0,
+      );
+
+      expect(pausedOnlyProgress.maxTotalScore, 400);
+      expect(pausedOnlyProgress.isStarted, isTrue);
+      expect(pausedOnlyProgress.isCompleted, isFalse);
+    });
+
     test('Completed test result can be cleared for redo', () {
       final resultsMap = <int, ResultModel>{};
       final result = ResultModel(

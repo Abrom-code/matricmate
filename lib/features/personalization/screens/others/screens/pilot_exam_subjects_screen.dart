@@ -9,6 +9,7 @@ import 'package:matricmate/features/exam/controllers/pilot_exam_controller.dart'
 import 'package:matricmate/features/exam/models/pilot_exam_model.dart';
 import 'package:matricmate/features/exam/models/result_model.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
+import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/formatter/formatter.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
@@ -22,8 +23,29 @@ class PilotExamSubjectsScreen extends StatefulWidget {
       _PilotExamSubjectsScreenState();
 }
 
-class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
+class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen>
+    with RouteAware {
   PilotExamController get controller => PilotExamController.instance;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route != null) {
+      appRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void dispose() {
+    appRouteObserver.unsubscribe(this);
+    super.dispose();
+  }
+
+  @override
+  void didPopNext() {
+    controller.refreshLocalStatuses();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,27 +56,16 @@ class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
       appBar: ModernAppbarWithBuilder(
         title: controller.selectedExam.value?.title ?? 'Pilot Exam',
         subtitleBuilder: (_) => Obx(() {
-          final isAdmin = UserController.instance.isAdmin.value;
-          if (isAdmin) {
-            final filter = controller.adminStreamFilter.value;
-            final label = filter == 'all'
-                ? 'All Streams (${controller.examSubjects.length})'
-                : '${filter[0].toUpperCase()}${filter.substring(1)} Stream (${controller.examSubjects.length})';
-            return Text(
-              'Admin Preview • $label',
-              style: const TextStyle(
-                color: Color(0xFFD1FAE5),
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-              ),
-            );
-          }
           final user = UserController.instance.user.value;
           final stream = user.stream.isNotEmpty
               ? '${user.stream[0].toUpperCase()}${user.stream.substring(1)} Stream'
-              : 'National Stream';
+              : 'Natural Stream';
+          final count = controller.examSubjects.length;
+          final countText = count > 0
+              ? ' • $count ${count == 1 ? 'Subject' : 'Subjects'}'
+              : '';
           return Text(
-            '$stream • 6 Subjects Simulation',
+            '$stream$countText',
             style: const TextStyle(
               color: Color(0xFFD1FAE5),
               fontSize: 11.5,
@@ -257,62 +268,6 @@ class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
 
                 const SizedBox(height: 18),
 
-                // ── Admin Stream Switcher Tabs ─────────────────────────────
-                Obx(() {
-                  final isAdmin = UserController.instance.isAdmin.value;
-                  if (!isAdmin) return const SizedBox.shrink();
-
-                  final current = controller.adminStreamFilter.value;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(
-                        color: dark
-                            ? AppColors.darkCard
-                            : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: dark
-                              ? AppColors.darkBorder
-                              : const Color(0xFFE2E8F0),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _AdminFilterTab(
-                              label: 'All Subjects',
-                              isSelected: current == 'all',
-                              onTap: () =>
-                                  controller.setAdminStreamFilter('all'),
-                              dark: dark,
-                            ),
-                          ),
-                          Expanded(
-                            child: _AdminFilterTab(
-                              label: 'Natural',
-                              isSelected: current == 'natural',
-                              onTap: () =>
-                                  controller.setAdminStreamFilter('natural'),
-                              dark: dark,
-                            ),
-                          ),
-                          Expanded(
-                            child: _AdminFilterTab(
-                              label: 'Social',
-                              isSelected: current == 'social',
-                              onTap: () =>
-                                  controller.setAdminStreamFilter('social'),
-                              dark: dark,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-
                 // ── Section Title Row with Download Action Icon ───────────
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -433,7 +388,7 @@ class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
                 ),
                 const SizedBox(height: 12),
 
-                // ── 6 Subject Cards List ───────────────────────────────────
+                // ── Subject Cards List ───────────────────────────────────
                 ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -441,81 +396,89 @@ class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
                   separatorBuilder: (_, __) => const SizedBox(height: 12),
                   itemBuilder: (context, index) {
                     final subject = subjects[index];
-                    final isCompleted = controller.isSubjectCompleted(
-                      subject.testId,
-                    );
-                    final isInProgress = controller.isSubjectInProgress(
-                      subject.testId,
-                    );
-                    final draft = controller.testResults[subject.testId];
-                    final isDownloaded = controller.isSubjectDownloaded(
-                      subject.testId,
-                    );
-                    final isDownloading =
-                        controller.isSubjectDownloading[subject.testId] == true;
-                    final score100 = controller.getSubjectScoreOutOf100(
-                      subject.testId,
-                      subject.questionCount,
-                    );
-                    final correctAnswers = controller.getSubjectCorrectAnswers(
-                      subject.testId,
-                    );
-                    final totalQuestions = controller.getSubjectTotalQuestions(
-                      subject.testId,
-                      subject.questionCount,
-                    );
 
-                    final downloadProgress = controller
-                        .subjectDownloadProgress[subject.testId];
+                    return Obx(() {
+                      final liveUser = UserController.instance.user.value;
+                      final liveIsAdmin = UserController.instance.isAdmin.value;
+                      final liveLocked = !liveIsAdmin && !liveUser.isActive;
+                      final isCompleted = controller.isSubjectCompleted(
+                        subject.testId,
+                      );
+                      final isInProgress = controller.isSubjectInProgress(
+                        subject.testId,
+                      );
+                      final draft = controller.testResults[subject.testId];
+                      final isDownloaded = controller.isSubjectDownloaded(
+                        subject.testId,
+                      );
+                      final isDownloading =
+                          controller.isSubjectDownloading[subject.testId] ==
+                          true;
+                      final score100 = controller.getSubjectScoreOutOf100(
+                        subject.testId,
+                        subject.questionCount,
+                      );
+                      final correctAnswers = controller.getSubjectCorrectAnswers(
+                        subject.testId,
+                      );
+                      final totalQuestions = controller.getSubjectTotalQuestions(
+                        subject.testId,
+                        subject.questionCount,
+                      );
+                      final downloadProgress = controller
+                          .subjectDownloadProgress[subject.testId];
 
-                    return _SubjectExamTile(
-                      dark: dark,
-                      subject: subject,
-                      isLocked: isLocked,
-                      isCompleted: isCompleted,
-                      isInProgress: isInProgress,
-                      draft: draft,
-                      isDownloaded: isDownloaded,
-                      isDownloading: isDownloading,
-                      downloadProgress: downloadProgress,
-                      scoreOutOf100: score100,
-                      correctAnswers: correctAnswers,
-                      totalQuestions: totalQuestions,
-                      onDownload: () {
-                        HapticFeedback.lightImpact();
-                        if (isLocked) {
-                          TestAccessHelper.openPremiumSheet(user: user);
-                        } else {
-                          controller.downloadSubject(subject);
-                        }
-                      },
-                      onRedo: () {
-                        HapticFeedback.lightImpact();
-                        if (isLocked) {
-                          TestAccessHelper.openPremiumSheet(user: user);
-                        } else {
-                          _confirmRedoSubjectExam(
-                            context,
-                            controller,
-                            subject,
-                            user,
-                            dark,
-                          );
-                        }
-                      },
-                      onTap: () {
-                        HapticFeedback.lightImpact();
-                        if (isLocked) {
-                          TestAccessHelper.openPremiumSheet(user: user);
-                        } else if (isCompleted) {
-                          controller.openSubjectReview(subject);
-                        } else if (!isDownloaded) {
-                          controller.downloadSubject(subject);
-                        } else {
-                          controller.startSubjectExam(subject, user);
-                        }
-                      },
-                    );
+                      return _SubjectExamTile(
+                        dark: dark,
+                        subject: subject,
+                        isLocked: liveLocked,
+                        isCompleted: isCompleted,
+                        isInProgress: isInProgress,
+                        draft: draft,
+                        isDownloaded: isDownloaded,
+                        isDownloading: isDownloading,
+                        downloadProgress: downloadProgress,
+                        scoreOutOf100: score100,
+                        correctAnswers: correctAnswers,
+                        totalQuestions: totalQuestions,
+                        onDownload: () {
+                          HapticFeedback.lightImpact();
+                          if (liveLocked) {
+                            TestAccessHelper.openPremiumSheet(user: liveUser);
+                          } else {
+                            controller.downloadSubject(subject);
+                          }
+                        },
+                        onRedo: () {
+                          HapticFeedback.lightImpact();
+                          if (liveLocked) {
+                            TestAccessHelper.openPremiumSheet(user: liveUser);
+                          } else {
+                            _confirmRedoSubjectExam(
+                              context,
+                              controller,
+                              subject,
+                              liveUser,
+                              dark,
+                            );
+                          }
+                        },
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          if (liveLocked) {
+                            TestAccessHelper.openPremiumSheet(user: liveUser);
+                          } else if (isCompleted) {
+                            controller.openSubjectReview(subject);
+                          } else if (isDownloading) {
+                            return;
+                          } else if (!isDownloaded) {
+                            controller.downloadSubject(subject);
+                          } else {
+                            controller.startSubjectExam(subject, liveUser);
+                          }
+                        },
+                      );
+                    });
                   },
                 ),
               ],
@@ -568,7 +531,7 @@ class _PilotExamSubjectsScreenState extends State<PilotExamSubjectsScreen> {
                 AppHelperFunctions.showAppDialog(
                   context,
                   'Publish Pilot Exam?',
-                  'This pilot exam and all 6 subjects will be verified and published nationwide for all students.',
+                  'This pilot exam and all ${controller.examSubjects.length} subjects will be verified and published nationwide for all students.',
                   () async {
                     Get.back();
                     await controller.verifyAndPublishPilotExam(exam.id);
@@ -875,9 +838,9 @@ class _CompositeScorecardCard extends StatelessWidget {
                           letterSpacing: -1,
                         ),
                       ),
-                      const TextSpan(
-                        text: ' / 600',
-                        style: TextStyle(
+                      TextSpan(
+                        text: ' / ${totalSubjects * 100}',
+                        style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF99F6E4),
@@ -1185,24 +1148,33 @@ class _SubjectExamTile extends StatelessWidget {
                     ),
                   ),
                 ] else if (isDownloading) ...[
-                  SizedBox(
-                    width: 32,
-                    height: 32,
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary.withValues(
+                        alpha: dark ? 0.2 : 0.08,
+                      ),
+                      shape: BoxShape.circle,
+                    ),
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
-                        CircularProgressIndicator(
-                          value: downloadProgress,
-                          strokeWidth: 2.5,
-                          color: AppColors.primary,
-                          backgroundColor:
-                              AppColors.primary.withValues(alpha: 0.15),
+                        const SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            valueColor: AlwaysStoppedAnimation<Color>(
+                              AppColors.primary,
+                            ),
+                          ),
                         ),
-                        if (downloadProgress != null && downloadProgress! > 0)
+                        if (downloadProgress != null && downloadProgress! > 0.05)
                           Text(
                             '${(downloadProgress! * 100).toInt()}',
                             style: const TextStyle(
-                              fontSize: 8,
+                              fontSize: 8.5,
                               fontWeight: FontWeight.w900,
                               color: AppColors.primary,
                               height: 1.0,
@@ -1211,7 +1183,7 @@ class _SubjectExamTile extends StatelessWidget {
                         else
                           const Icon(
                             Icons.arrow_downward_rounded,
-                            size: 12,
+                            size: 14,
                             color: AppColors.primary,
                           ),
                       ],
@@ -1340,58 +1312,6 @@ class _SubjectExamTile extends StatelessWidget {
                   ),
                 ],
               ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _AdminFilterTab extends StatelessWidget {
-  const _AdminFilterTab({
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-    required this.dark,
-  });
-
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-  final bool dark;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 7),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? (dark ? const Color(0xFF1E293B) : Colors.white)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? 0.25 : 0.06),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  ),
-                ]
-              : null,
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-              color: isSelected
-                  ? (dark ? Colors.white : AppColors.primary)
-                  : (dark ? AppColors.darkGrey : AppColors.textSecondary),
             ),
           ),
         ),

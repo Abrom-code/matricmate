@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:matricmate/features/exam/models/pilot_exam_model.dart';
 import 'package:matricmate/features/exam/models/result_model.dart';
+import 'package:matricmate/features/personalization/screens/others/screens/pilot_exam_list_screen.dart';
 
 void main() {
   group('Pilot Exam Redo Logic Tests', () {
@@ -88,6 +89,28 @@ void main() {
       // Simulating redo: remove from in-memory results map
       resultsMap.remove(501);
       expect(resultsMap.containsKey(501), isFalse);
+    });
+
+    test('PilotExamListScreen.formatDescription enforces character limit cleanly', () {
+      expect(
+        PilotExamListScreen.formatDescription('   '),
+        PilotExamListScreen.defaultDescription,
+      );
+
+      const shortDesc = 'Brief 2019 mock simulation.';
+      expect(PilotExamListScreen.formatDescription('  $shortDesc  '), shortDesc);
+
+      final exactLimit = 'a' * PilotExamListScreen.maxDescriptionLength;
+      expect(PilotExamListScreen.formatDescription(exactLimit), exactLimit);
+
+      const longDesc =
+          'The first-round first-semester exam simulation involves 5 Sheger schools and 1 Seattle Academy, covering Physics, Chemistry, Aptitude, Mathematics, English, and Biology.';
+      final formatted = PilotExamListScreen.formatDescription(longDesc);
+      expect(
+        formatted.length,
+        PilotExamListScreen.maxDescriptionLength + 3, // + '...'
+      );
+      expect(formatted.endsWith('...'), isTrue);
     });
   });
 }

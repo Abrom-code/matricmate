@@ -15,6 +15,16 @@ import 'package:matricmate/utils/helpers/helper_functions.dart';
 class PilotExamListScreen extends StatefulWidget {
   const PilotExamListScreen({super.key});
 
+  static const int maxDescriptionLength = 120;
+  static const String defaultDescription =
+      'Authentic full-length simulation matching national matric exam criteria.';
+
+  static String formatDescription(String description) {
+    final cleaned = description.trim();
+    if (cleaned.isEmpty) return defaultDescription;
+    return AppHelperFunctions.truncateText(cleaned, maxDescriptionLength);
+  }
+
   @override
   State<PilotExamListScreen> createState() => _PilotExamListScreenState();
 }
@@ -337,9 +347,9 @@ class _PilotExamCard extends StatelessWidget {
 
                 // Description
                 Text(
-                  exam.description.isNotEmpty
-                      ? exam.description
-                      : 'Authentic full-length simulation matching national matric exam criteria.',
+                  PilotExamListScreen.formatDescription(exam.description),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.5,
                     color: dark ? AppColors.darkGrey : AppColors.textSecondary,

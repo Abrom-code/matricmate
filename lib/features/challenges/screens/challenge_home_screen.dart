@@ -117,6 +117,14 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
             ),
           ),
           const SizedBox(width: 8),
+          Obx(
+            () => _ctrl.isOffline.value
+                ? const Padding(
+                    padding: EdgeInsets.only(right: 8),
+                    child: ChallengeOfflineStatusBadge(),
+                  )
+                : const SizedBox.shrink(),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 10),
             child: Obx(
@@ -182,11 +190,6 @@ class _ChallengeHomeScreenState extends State<ChallengeHomeScreen> {
               MediaQuery.paddingOf(context).bottom + 96,
             ),
             children: [
-              if (_ctrl.isOffline.value && hasAny) ...[
-                _OfflineBanner(count: allCount),
-                const SizedBox(height: AppSizes.spaceBtwItems),
-              ],
-
               // ── 1. Live & Scheduled Challenges ──────────────────────
               if (activeRounds.isNotEmpty) ...[
                 const SizedBox(height: 12),
@@ -353,40 +356,6 @@ class _NoActiveRoundsBanner extends StatelessWidget {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _OfflineBanner extends StatelessWidget {
-  const _OfflineBanner({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8.5),
-      decoration: BoxDecoration(
-        color: Colors.amber.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.amber.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.wifi_off_rounded, size: 16, color: Colors.amber),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Offline mode: Showing $count cached or downloaded challenge(s).',
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: Colors.amber,
-              ),
             ),
           ),
         ],

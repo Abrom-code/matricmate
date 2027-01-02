@@ -65,6 +65,16 @@ class _ChallengeArchiveScreenState extends State<ChallengeArchiveScreen> {
       appBar: AppBar(
         title: Obx(() => Text(_ctrl.selectedSubjectTitle)),
         actions: [
+          Obx(
+            () => _ctrl.isOffline.value
+                ? const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: ChallengeOfflineStatusBadge(
+                      onColoredAppBar: false,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
           Obx(() {
             if (_ctrl.isManualRefreshing.value) {
               return const Padding(
@@ -133,48 +143,11 @@ class _ChallengeArchiveScreenState extends State<ChallengeArchiveScreen> {
               AppSizes.md,
               MediaQuery.paddingOf(context).bottom + 24,
             ),
-            itemCount: displayed.length + (_ctrl.isOffline.value ? 1 : 0),
+            itemCount: displayed.length,
             separatorBuilder: (_, __) =>
                 const SizedBox(height: AppSizes.spaceBtwItems),
             itemBuilder: (context, idx) {
-              if (_ctrl.isOffline.value && idx == 0) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: Colors.amber.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.wifi_off_rounded,
-                        size: 16,
-                        color: Colors.amber,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Offline mode: Showing ${displayed.length} downloaded challenge(s).',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.amber,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-
-              final actualIndex = _ctrl.isOffline.value ? idx - 1 : idx;
-              final challenge = displayed[actualIndex];
+              final challenge = displayed[idx];
 
               return UnifiedChallengeCard(
                 key: ValueKey('archive_challenge_${challenge.id}'),

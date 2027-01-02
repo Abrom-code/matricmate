@@ -1091,4 +1091,56 @@ void main() {
       force: true,
     );
   });
+
+  testWidgets(
+      'when offline with cached challenges, ChallengeHomeScreen and ChallengeArchiveScreen show top-right offline icon only without offline banner box',
+      (tester) async {
+    final now = DateTime.now();
+    final challenge = LeaderboardChallengeModel(
+      id: 'ch-offline-1',
+      setId: 'set-offline-1',
+      subjectId: 4,
+      subjectName: 'Physics',
+      title: 'Offline Cached Challenge',
+      audience: 'natural',
+      startsAt: now.subtract(const Duration(days: 2)),
+      endsAt: now.subtract(const Duration(days: 1)),
+      durationSeconds: 1800,
+      questionCount: 25,
+      status: 'closed',
+      createdAt: now.subtract(const Duration(days: 3)),
+    );
+
+    final fakeHomeCtrl = _FakeUnifiedChallengeHomeController([challenge]);
+    fakeHomeCtrl.isOffline.value = true;
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: ChallengeHomeScreen(controllerOverride: fakeHomeCtrl),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Offline mode:'), findsNothing);
+    expect(find.byTooltip('Offline mode'), findsOneWidget);
+    expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+
+    fakeHomeCtrl.isOffline.value = false;
+    await tester.pump();
+    expect(find.byTooltip('Offline mode'), findsNothing);
+
+    final fakeArchiveCtrl = _FakeChallengeArchiveController([challenge]);
+    fakeArchiveCtrl.isOffline.value = true;
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        home: ChallengeArchiveScreen(controllerOverride: fakeArchiveCtrl),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Offline mode:'), findsNothing);
+    expect(find.byTooltip('Offline mode'), findsOneWidget);
+    expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
+  });
 }

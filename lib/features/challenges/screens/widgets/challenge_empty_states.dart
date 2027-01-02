@@ -5,6 +5,51 @@ import 'package:iconsax_flutter/iconsax_flutter.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/constants/sizes.dart';
 
+class ChallengeOfflineStatusBadge extends StatelessWidget {
+  const ChallengeOfflineStatusBadge({
+    super.key,
+    this.onColoredAppBar = true,
+  });
+
+  final bool onColoredAppBar;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final iconColor = onColoredAppBar
+        ? const Color(0xFFFDE68A)
+        : (dark ? const Color(0xFFFCD34D) : const Color(0xFFD97706));
+    final bgColor = onColoredAppBar
+        ? Colors.amber.withValues(alpha: 0.22)
+        : Colors.amber.withValues(alpha: dark ? 0.18 : 0.12);
+    final borderColor = onColoredAppBar
+        ? Colors.amber.withValues(alpha: 0.45)
+        : Colors.amber.withValues(alpha: 0.35);
+
+    return Tooltip(
+      message: 'Offline mode',
+      child: Center(
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: bgColor,
+            shape: BoxShape.circle,
+            border: Border.all(color: borderColor, width: 1),
+          ),
+          child: Center(
+            child: Icon(
+              Icons.wifi_off_rounded,
+              size: 16,
+              color: iconColor,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ChallengeEmptyState extends StatelessWidget {
   const ChallengeEmptyState({
     super.key,

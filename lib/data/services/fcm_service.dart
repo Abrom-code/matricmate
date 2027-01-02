@@ -547,6 +547,12 @@ class FcmService {
         NotificationTestOpener.open(data);
         break;
       default:
+        if ((type == 'pilot' || type == 'pilot_exam') &&
+            (data['title']?.toString().trim().isEmpty ?? true) &&
+            (data['body']?.toString().trim().isEmpty ?? true)) {
+          NotificationTestOpener.open(data);
+          break;
+        }
         // Sync so notification appears in list immediately
         if (Get.isRegistered<NotificationsController>()) {
           NotificationsController.instance.loadNotifications(syncRemote: true);
@@ -556,6 +562,9 @@ class FcmService {
         final hasDirectAction = data.containsKey('url') ||
             data.containsKey('button_text') ||
             data.containsKey('action') ||
+            data.containsKey('action_pilot') ||
+            data.containsKey('pilot_exam_id') ||
+            data.containsKey('pilot_url') ||
             data.containsKey('target_status');
         if (title != null &&
             title.isNotEmpty &&

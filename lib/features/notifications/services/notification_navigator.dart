@@ -9,6 +9,7 @@ import 'package:matricmate/features/exam/controllers/chapter_test_controller.dar
 import 'package:matricmate/features/exam/controllers/entrance_exams_controller.dart';
 import 'package:matricmate/features/exam/controllers/exam_selection_controller.dart';
 import 'package:matricmate/features/exam/controllers/grade_test_controller.dart';
+import 'package:matricmate/features/exam/controllers/pilot_exam_controller.dart';
 import 'package:matricmate/features/exam/models/test_model.dart';
 import 'package:matricmate/features/exam/screens/entrance/entrance_exams.dart';
 import 'package:matricmate/features/exam/screens/ready/ready.dart';
@@ -29,6 +30,17 @@ class NotificationTestOpener {
         testType == 'challenge_round' ||
         testType == 'challenge_reward') {
       await _openChallenge(data);
+      return;
+    }
+
+    // Handle Pilot Exam deep links
+    if (data.containsKey('pilot_exam_id') ||
+        data.containsKey('pilot_url') ||
+        data['action']?.toString() == 'open_pilot' ||
+        data['action_pilot']?.toString() == 'open_pilot' ||
+        testType == 'pilot' ||
+        testType == 'pilot_exam') {
+      await _openPilotExam(data);
       return;
     }
 
@@ -69,6 +81,37 @@ class NotificationTestOpener {
         if (data['title'] != null) 'title': data['title']?.toString(),
       },
     );
+  }
+
+  // ── Pilot Exam deep link ──────────────────────────────────────────────
+
+  static Future<void> _openPilotExam(Map<String, dynamic> data) async {
+    final pilotExamId = int.tryParse('${data['pilot_exam_id'] ?? ''}');
+    if (Get.currentRoute != Routes.pilotExam) {
+      Get.toNamed(Routes.pilotExam);
+    }
+
+    if (pilotExamId == null || pilotExamId <= 0) return;
+
+    final ctrl = await _waitForController<PilotExamController>(
+      () => PilotExamController.instance,
+    );
+    if (ctrl == null) return;
+    await _waitUntilLoaded(ctrl.isLoading);
+
+    var matchedExam =
+        ctrl.pilotExams.firstWhereOrNull((e) => e.id == pilotExamId);
+    if (matchedExam == null) {
+      try {
+        await ctrl.loadPilotExams();
+        matchedExam =
+            ctrl.pilotExams.firstWhereOrNull((e) => e.id == pilotExamId);
+      } catch (_) {}
+    }
+    if (matchedExam == null) return;
+
+    ctrl.selectExam(matchedExam);
+    Get.toNamed(Routes.pilotExamSubjects);
   }
 
   // ── Chapter test ──────────────────────────────────────────────────────

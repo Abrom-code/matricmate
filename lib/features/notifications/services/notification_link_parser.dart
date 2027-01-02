@@ -55,10 +55,23 @@ class NotificationLink {
     caseSensitive: false,
   );
 
+  static final RegExp _pilotUrlRegex = RegExp(
+    r'^(?:pilot(?:-exams?)?:(?://)?|matricet://pilot(?:-exams?)?/|/pilot(?:-exams?)?/)(\d+)/?(?:\?.*)?$',
+    caseSensitive: false,
+  );
+
   /// Extracts the challenge ID from links such as `challenge:<id>`,
   /// `challenge://<id>`, `matricet://challenge/<id>`, or `/challenges/<id>`.
   String? get challengeId {
     final match = _challengeUrlRegex.firstMatch(url.trim());
+    final id = match?.group(1)?.trim();
+    return (id != null && id.isNotEmpty) ? id : null;
+  }
+
+  /// Extracts the numeric Pilot Exam ID from links such as `pilot:<id>`,
+  /// `pilot://<id>`, `matricet://pilot/<id>`, or `/pilot-exam/<id>`.
+  String? get pilotExamId {
+    final match = _pilotUrlRegex.firstMatch(url.trim());
     final id = match?.group(1)?.trim();
     return (id != null && id.isNotEmpty) ? id : null;
   }
@@ -74,6 +87,24 @@ class NotificationLink {
         lower == Routes.challengeHome ||
         lower == 'matricet://challenge' ||
         lower == 'matricet://challenges';
+  }
+
+  /// Whether this link navigates to the Pilot Exams screen or a specific Pilot Exam.
+  bool get isPilotExam {
+    if (pilotExamId != null) return true;
+    final lower = url.trim().toLowerCase();
+    return lower == 'pilot' ||
+        lower == 'pilots' ||
+        lower == 'pilot-exam' ||
+        lower == 'pilot-exams' ||
+        lower == '/pilot' ||
+        lower == '/pilots' ||
+        lower == Routes.pilotExam ||
+        lower == '/pilot-exams' ||
+        lower == Routes.pilotExamSubjects ||
+        lower == 'matricet://pilot' ||
+        lower == 'matricet://pilot-exam' ||
+        lower == 'matricet://pilot-exams';
   }
 
   /// Whether this link navigates to the in-app Buy Premium screen.
@@ -115,6 +146,17 @@ class NotificationLink {
           ? 'Activate Now'
           : 'Activate Premium';
     }
+    if (isPilotExam &&
+        (cleanText.isEmpty ||
+            lowerText == 'open link' ||
+            cleanText.startsWith('/') ||
+            lowerText == 'pilot' ||
+            lowerText == 'pilot-exam' ||
+            lowerText == 'pilot-exams' ||
+            lowerText.startsWith('pilot:') ||
+            lowerText.startsWith('matricet://'))) {
+      return 'Go to Pilot';
+    }
     if (isChallenge &&
         (cleanText.isEmpty ||
             lowerText == 'open link' ||
@@ -136,6 +178,9 @@ class NotificationLink {
       return lowerUrl.contains('activate')
           ? 'Activate Now'
           : 'Activate Premium';
+    }
+    if (isPilotExam) {
+      return 'Go to Pilot';
     }
     if (isChallenge) {
       return 'Open Challenge';
@@ -217,7 +262,7 @@ class NotificationLinkParser {
 
   // Markdown [text](url)
   static final RegExp _markdownLinkRegex = RegExp(
-    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|challenge:(?://)?|matricet://|/premium|/pricing|/activate(?:-now|-premium)?|/challenge(?:-home|s)?|pricing|premium|activate(?:-now|-premium)?|mailto:|tel:)[^\)\s]*)\)',
+    r'\[([^\]\r\n]+)\]\(((?:https?://|tg://|t\.me/|challenge:(?://)?|pilot(?:-exams?)?:(?://)?|matricet://|/pilot(?:-exams?)?|/premium|/pricing|/activate(?:-now|-premium)?|/challenge(?:-home|s)?|pilot(?:-exams?)?|pricing|premium|activate(?:-now|-premium)?|mailto:|tel:)[^\)\s]*)\)',
     caseSensitive: false,
   );
 
@@ -372,6 +417,35 @@ class NotificationLinkParser {
 
     // 2. Also check payload if not already added
     if (payload != null) {
+      final pilotPayloadUrl = payload['pilot_url']?.toString().trim();
+      final pilotExamId = payload['pilot_exam_id']?.toString().trim();
+      final isOpenPilotAction =
+          payload['action']?.toString().toLowerCase() == 'open_pilot' ||
+          payload['action_pilot']?.toString().toLowerCase() == 'open_pilot';
+      if (!links.any((l) => l.isPilotExam) &&
+          ((pilotPayloadUrl != null && pilotPayloadUrl.isNotEmpty) ||
+              (pilotExamId != null && pilotExamId.isNotEmpty) ||
+              isOpenPilotAction)) {
+        final resolvedPilotUrl =
+            (pilotPayloadUrl != null && pilotPayloadUrl.isNotEmpty)
+                ? pilotPayloadUrl
+                : (pilotExamId != null && pilotExamId.isNotEmpty)
+                    ? 'pilot:$pilotExamId'
+                    : Routes.pilotExam;
+        if (!seenUrls.contains(resolvedPilotUrl)) {
+          seenUrls.add(resolvedPilotUrl);
+          final customPilotLabel = payload['pilot_button_text']?.toString().trim();
+          links.add(
+            NotificationLink(
+              text: (customPilotLabel != null && customPilotLabel.isNotEmpty)
+                  ? customPilotLabel
+                  : 'Go to Pilot',
+              url: resolvedPilotUrl,
+            ),
+          );
+        }
+      }
+
       final payloadUrl = payload['url'] ??
           payload['link'] ??
           payload['action_url'] ??
@@ -379,7 +453,10 @@ class NotificationLinkParser {
           payload['href'];
       if (payloadUrl != null && payloadUrl.toString().trim().isNotEmpty) {
         final urlStr = payloadUrl.toString().trim();
-        if (!seenUrls.contains(urlStr)) {
+        final candidate = NotificationLink(text: '', url: urlStr);
+        final duplicatePilot =
+            candidate.isPilotExam && links.any((l) => l.isPilotExam);
+        if (!seenUrls.contains(urlStr) && !duplicatePilot) {
           seenUrls.add(urlStr);
           final customLabel = payload['action_text'] ??
               payload['action_title'] ??
@@ -786,6 +863,8 @@ class NotificationLinkParser {
         clean.startsWith('t.me/') ||
         clean.startsWith('tg://') ||
         clean.startsWith('challenge:') ||
+        clean.startsWith('pilot:') ||
+        clean.startsWith('pilot-exam:') ||
         clean.startsWith('matricet://') ||
         clean.startsWith('www.') ||
         clean.startsWith('mailto:') ||
@@ -793,6 +872,10 @@ class NotificationLinkParser {
         (clean.startsWith('/') && !clean.startsWith('//')) ||
         clean == 'challenge' ||
         clean == 'challenges' ||
+        clean == 'pilot' ||
+        clean == 'pilots' ||
+        clean == 'pilot-exam' ||
+        clean == 'pilot-exams' ||
         clean == 'pricing' ||
         clean == 'premium' ||
         clean == 'activate' ||
@@ -819,7 +902,17 @@ class NotificationLinkParser {
       return;
     }
 
-    // 2. In-app Challenge links ('challenge:<id>', 'matricet://challenge/<id>', '/challenge-home', etc.)
+    // 2. In-app Pilot Exam links ('pilot:<id>', '/pilot-exam', 'matricet://pilot', etc.)
+    if (parsedLink.isPilotExam) {
+      await NotificationTestOpener.open({
+        'type': 'pilot',
+        if (parsedLink.pilotExamId != null)
+          'pilot_exam_id': parsedLink.pilotExamId,
+      });
+      return;
+    }
+
+    // 3. In-app Challenge links ('challenge:<id>', 'matricet://challenge/<id>', '/challenge-home', etc.)
     if (parsedLink.isChallenge) {
       await NotificationTestOpener.open({
         'type': 'challenge',

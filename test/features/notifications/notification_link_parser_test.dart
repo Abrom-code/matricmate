@@ -465,6 +465,75 @@ void main() {
 
       expect(find.text('Activate Premium Screen'), findsOneWidget);
     });
+
+    test('parses Go to Pilot tags, deep links, and combined payloads cleanly', () {
+      final routeLink = NotificationLinkParser.extractPrimaryLink(
+        '[a href="/pilot-exam"][/a]',
+      );
+      expect(routeLink?.isPilotExam, isTrue);
+      expect(routeLink?.pilotExamId, isNull);
+      expect(routeLink?.actionButtonLabel, 'Go to Pilot');
+
+      final specificExam = NotificationLinkParser.extractPrimaryLink(
+        '[a href="pilot:6"]Open 2017 Pilot[/a]',
+      );
+      expect(specificExam?.isPilotExam, isTrue);
+      expect(specificExam?.pilotExamId, '6');
+      expect(specificExam?.actionButtonLabel, 'Open 2017 Pilot');
+
+      final deepLink = NotificationLinkParser.extractPrimaryLink(
+        'Ready? [Go to Pilot](matricet://pilot/12)',
+      );
+      expect(deepLink?.isPilotExam, isTrue);
+      expect(deepLink?.pilotExamId, '12');
+      expect(deepLink?.actionButtonLabel, 'Go to Pilot');
+
+      // Body already contains pilot link + payload includes pilot_exam_id + Activate Now -> no duplicate Pilot button
+      final combined = NotificationLinkParser.extractAllLinks(
+        'Try [a href="matricet://pilot/6"]Go to Pilot[/a]',
+        payload: {
+          'pilot_exam_id': '6',
+          'pilot_url': 'pilot:6',
+          'pilot_button_text': 'Go to Pilot',
+          'action_pilot': 'open_pilot',
+          'url': '/premium',
+          'button_text': 'Activate Now',
+          'action': 'activate_premium',
+        },
+      );
+      expect(combined.length, 2);
+      expect(combined[0].isPilotExam, isTrue);
+      expect(combined[1].isPremiumUpgrade, isTrue);
+      expect(combined[1].actionButtonLabel, 'Activate Now');
+    });
+
+    testWidgets('launchLink navigates to Pilot Exams screen on /pilot-exam',
+        (tester) async {
+      Get.reset();
+      addTearDown(Get.reset);
+
+      await tester.pumpWidget(
+        GetMaterialApp(
+          initialRoute: '/',
+          getPages: [
+            GetPage(
+              name: '/',
+              page: () => const Scaffold(body: Text('Notification Detail')),
+            ),
+            GetPage(
+              name: Routes.pilotExam,
+              page: () => const Scaffold(body: Text('Pilot Exams Screen')),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await NotificationLinkParser.launchLink('/pilot-exam');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pilot Exams Screen'), findsOneWidget);
+    });
   });
 }
 

@@ -37,6 +37,8 @@ class NotificationTile extends StatelessWidget {
 
   bool get _isChallenge => notification.isChallenge;
 
+  bool get _isPilot => notification.isPilotExam;
+
   bool get _isChallengeClosed {
     if (notification.type == 'challenge_reward') return true;
     final status = notification.payload['status']?.toString().toLowerCase();
@@ -47,6 +49,7 @@ class NotificationTile extends StatelessWidget {
     if (_isApproved) return const Color(0xFF10B981);
     if (_isRejected) return const Color(0xFFEF4444);
     if (notification.type == 'payment') return const Color(0xFFF59E0B);
+    if (_isPilot) return const Color(0xFF0D9488);
     if (notification.type == 'new_content') return const Color(0xFF0284C7);
     if (_isChallenge) {
       return _isChallengeClosed
@@ -79,6 +82,12 @@ class NotificationTile extends StatelessWidget {
             : const Color(0xFF2563EB),
       );
     }
+    if (_isPilot) {
+      return const _TypeIconData(
+        Icons.assignment_turned_in_rounded,
+        Color(0xFF0D9488),
+      );
+    }
 
     switch (notification.type) {
       case 'payment':
@@ -101,6 +110,7 @@ class NotificationTile extends StatelessWidget {
 
   String get _categoryLabel {
     if (notification.type == 'payment') return 'PAYMENT';
+    if (_isPilot) return 'PILOT EXAM';
     if (notification.type == 'new_content') {
       return notification.payload.containsKey('test_id')
           ? 'NEW TEST'

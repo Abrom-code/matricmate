@@ -42,7 +42,26 @@ class AppNotification {
       type == 'challenge_reward' ||
       payload.containsKey('challenge_id');
 
-  bool get isAnnouncement => !isPayment && !isNewContent && !isChallenge;
+  bool get isPilotExam {
+    final action = payload['action']?.toString().toLowerCase() ?? '';
+    final actionPilot = payload['action_pilot']?.toString().toLowerCase() ?? '';
+    final testType = payload['test_type']?.toString().toLowerCase() ?? '';
+    final url = payload['url']?.toString().toLowerCase() ?? '';
+    final pilotUrl = payload['pilot_url']?.toString().toLowerCase() ?? '';
+    return type == 'pilot' ||
+        type == 'pilot_exam' ||
+        payload.containsKey('pilot_exam_id') ||
+        payload.containsKey('pilot_url') ||
+        action == 'open_pilot' ||
+        actionPilot == 'open_pilot' ||
+        testType == 'pilot' ||
+        url.startsWith('/pilot') ||
+        url.startsWith('pilot:') ||
+        pilotUrl.isNotEmpty;
+  }
+
+  bool get isAnnouncement =>
+      !isPayment && !isNewContent && !isChallenge && !isPilotExam;
 
   factory AppNotification.fromMap(Map<String, dynamic> map) {
     Map<String, dynamic> parsedPayload = {};

@@ -58,6 +58,9 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
       notification.type == 'challenge_reward' ||
       notification.payload.containsKey('challenge_id');
 
+  bool get _isPilotExamNotification =>
+      notification.isPilotExam || _actionLinks.any((l) => l.isPilotExam);
+
   bool get _isChallengeClosed {
     if (notification.type == 'challenge_reward') return true;
     final payloadStatus =
@@ -148,6 +151,13 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
           typeName: 'Payment Update',
         );
       case 'new_content':
+        if (_isPilotExamNotification) {
+          return const _TypeVisuals(
+            icon: Icons.assignment_turned_in_rounded,
+            color: Color(0xFF0D9488),
+            typeName: 'Pilot Exam',
+          );
+        }
         final isTest = notification.payload.containsKey('test_id');
         return _TypeVisuals(
           icon: Icons.menu_book_rounded,
@@ -155,6 +165,13 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
           typeName: isTest ? 'New Test Available' : 'New Content',
         );
       default:
+        if (_isPilotExamNotification) {
+          return const _TypeVisuals(
+            icon: Icons.assignment_turned_in_rounded,
+            color: Color(0xFF0D9488),
+            typeName: 'Pilot Exam',
+          );
+        }
         return const _TypeVisuals(
           icon: Icons.campaign_rounded,
           color: AppColors.primary,
@@ -512,6 +529,7 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
 
             // ── Action Button ─────────────────────────────────────────
             if (notification.type == 'new_content' &&
+                !notification.isPilotExam &&
                 (notification.payload.containsKey('test_id') ||
                     notification.payload.containsKey('test_type')))
               SizedBox(
@@ -662,9 +680,10 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
               ],
             ],
             if ((_isChallengeNotification || notification.type == 'payment') &&
-                _actionLinks.any((l) => l.isPremiumUpgrade)) ...[
-              for (final link
-                  in _actionLinks.where((l) => l.isPremiumUpgrade)) ...[
+                _actionLinks
+                    .any((l) => l.isPremiumUpgrade || l.isPilotExam)) ...[
+              for (final link in _actionLinks
+                  .where((l) => l.isPremiumUpgrade || l.isPilotExam)) ...[
                 const SizedBox(height: 10),
                 _buildActionButton(
                   link,
@@ -687,6 +706,7 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
     required bool dark,
   }) {
     final isPremium = link.isPremiumUpgrade;
+    final isPilot = link.isPilotExam;
     final isChallenge = link.isChallenge;
     final isTelegram = link.isTelegram;
     final isPlayStore = link.isPlayStore;
@@ -694,31 +714,42 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
 
     final bgColor = isPremium
         ? const Color(0xFFD97706)
-        : (isChallenge
-            ? const Color(0xFF2563EB)
-            : (isTelegram
-                ? const Color(0xFF0284C7)
-                : (isPlayStore
-                    ? const Color(0xFF10B981)
-                    : (isPrimary
-                        ? AppColors.primary
-                        : (dark
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFFF1F5F9))))));
-    final fgColor = (isPremium || isChallenge || isTelegram || isPlayStore || isPrimary)
+        : (isPilot
+            ? const Color(0xFF0D9488)
+            : (isChallenge
+                ? const Color(0xFF2563EB)
+                : (isTelegram
+                    ? const Color(0xFF0284C7)
+                    : (isPlayStore
+                        ? const Color(0xFF10B981)
+                        : (isPrimary
+                            ? AppColors.primary
+                            : (dark
+                                ? const Color(0xFF1E293B)
+                                : const Color(0xFFF1F5F9)))))));
+    final fgColor = (isPremium ||
+            isPilot ||
+            isChallenge ||
+            isTelegram ||
+            isPlayStore ||
+            isPrimary)
         ? Colors.white
         : (dark ? const Color(0xFFE2E8F0) : AppColors.primary);
     final borderColor = isPremium
         ? const Color(0xFFD97706)
-        : (isChallenge
-            ? const Color(0xFF2563EB)
-            : (isTelegram
-                ? const Color(0xFF0284C7)
-                : (isPlayStore
-                    ? const Color(0xFF10B981)
-                    : (isPrimary
-                        ? AppColors.primary
-                        : (dark ? AppColors.darkBorder : const Color(0xFFCBD5E1))))));
+        : (isPilot
+            ? const Color(0xFF0D9488)
+            : (isChallenge
+                ? const Color(0xFF2563EB)
+                : (isTelegram
+                    ? const Color(0xFF0284C7)
+                    : (isPlayStore
+                        ? const Color(0xFF10B981)
+                        : (isPrimary
+                            ? AppColors.primary
+                            : (dark
+                                ? AppColors.darkBorder
+                                : const Color(0xFFCBD5E1)))))));
 
     return SizedBox(
       width: double.infinity,
@@ -742,6 +773,8 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
           children: [
             if (isPremium)
               const Icon(Icons.workspace_premium_rounded, size: 20)
+            else if (isPilot)
+              const Icon(Icons.assignment_turned_in_rounded, size: 20)
             else if (isChallenge)
               const Icon(Icons.emoji_events_rounded, size: 20)
             else if (isTelegram)

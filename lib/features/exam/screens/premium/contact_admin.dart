@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/common/widgets/appbar/appbar.dart';
 import 'package:matricmate/features/exam/controllers/premium_controller.dart';
+import 'package:matricmate/features/exam/screens/premium/widgets/already_premium_view.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/telegram_chat.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/constants/colors.dart';
@@ -12,7 +13,13 @@ class ContactAdminScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return Obx(() {
+      final userCtrl = UserController.instance;
+      if (userCtrl.isAdmin.value || userCtrl.user.value.isActive) {
+        return const AlreadyPremiumView();
+      }
+
+      return Scaffold(
       appBar: Appbar(
         showBackArrow: true,
         leadingOnPressed: () {
@@ -90,5 +97,6 @@ class ContactAdminScreen extends StatelessWidget {
       ),
     ),
   );
-}
+    });
+  }
 }

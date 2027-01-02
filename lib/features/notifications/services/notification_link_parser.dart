@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:matricmate/features/notifications/services/notification_navigator.dart';
 import 'package:matricmate/features/personalization/utils/profile_actions_helper.dart';
 import 'package:matricmate/routes/app_routes.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -896,9 +897,21 @@ class NotificationLinkParser {
 
     final parsedLink = NotificationLink(text: '', url: clean);
 
-    // 1. In-app Buy Premium links ('/premium', 'pricing', 'matricet://premium', etc.)
-    if (parsedLink.isPremiumUpgrade) {
-      Get.toNamed(Routes.premium);
+    // 1. In-app Buy Premium / Payment / Verification links ('/premium', '/activate-now', '/payment-verification', etc.)
+    final lowerClean = clean.toLowerCase();
+    if (parsedLink.isPremiumUpgrade ||
+        lowerClean == Routes.payment ||
+        lowerClean == Routes.paymentVerification ||
+        lowerClean == Routes.contactAdmin) {
+      final targetRoute = lowerClean == Routes.paymentVerification
+          ? Routes.paymentVerification
+          : lowerClean == Routes.contactAdmin
+              ? Routes.contactAdmin
+              : Routes.premium;
+      TestAccessHelper.openPremiumRoute(
+        route: targetRoute,
+        showAlreadyActiveToast: true,
+      );
       return;
     }
 

@@ -13,9 +13,11 @@ import 'package:matricmate/features/notifications/models/notification_model.dart
 import 'package:matricmate/features/notifications/screens/widgets/notification_body_text.dart';
 import 'package:matricmate/features/notifications/services/notification_link_parser.dart';
 import 'package:matricmate/features/notifications/services/notification_navigator.dart';
+import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 
 class NotificationDetailScreen extends StatefulWidget {
   const NotificationDetailScreen({
@@ -207,10 +209,12 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
 
       switch (notification.type) {
         case 'payment':
-          if (_isApproved) {
+          if (_isApproved || TestAccessHelper.isCurrentUserPremium) {
             Get.until((route) => route.isFirst);
           } else {
-            Get.toNamed(Routes.paymentVerification);
+            TestAccessHelper.openPremiumRoute(
+              route: Routes.paymentVerification,
+            );
           }
           break;
         case 'new_content':
@@ -528,170 +532,202 @@ class _NotificationDetailScreenState extends State<NotificationDetailScreen> {
             const SizedBox(height: 24),
 
             // ── Action Button ─────────────────────────────────────────
-            if (notification.type == 'new_content' &&
-                !notification.isPilotExam &&
-                (notification.payload.containsKey('test_id') ||
-                    notification.payload.containsKey('test_type')))
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isNavigating ? null : _handleAction,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0284C7),
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(
-                      color: Color(0xFF0284C7),
-                      width: 1.5,
+            Obx(() {
+              // Track reactive user subscription changes so buttons update live
+              if (Get.isRegistered<UserController>()) {
+                UserController.instance.user.value;
+                UserController.instance.isAdmin.value;
+              }
+              final isAlreadyPremium = TestAccessHelper.isCurrentUserPremium;
+              final visibleLinks = isAlreadyPremium
+                  ? _actionLinks.where((l) => !l.isPremiumUpgrade).toList()
+                  : _actionLinks;
+
+              if (notification.type == 'new_content' &&
+                  !notification.isPilotExam &&
+                  (notification.payload.containsKey('test_id') ||
+                      notification.payload.containsKey('test_type'))) {
+                return SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    onPressed: _isNavigating ? null : _handleAction,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0284C7),
+                      foregroundColor: Colors.white,
+                      side: const BorderSide(
+                        color: Color(0xFF0284C7),
+                        width: 1.5,
+                      ),
+                      disabledBackgroundColor:
+                          const Color(0xFF0284C7).withValues(alpha: 0.7),
+                      disabledForegroundColor: Colors.white70,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
-                    disabledBackgroundColor:
-                        const Color(0xFF0284C7).withValues(alpha: 0.7),
-                    disabledForegroundColor: Colors.white70,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: _isNavigating
-                      ? const AppCircularButtonLoading(color: Colors.white)
-                      : const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.play_arrow_rounded, size: 22),
-                            SizedBox(width: 8),
-                            Text(
-                              'Start Test',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                    child: _isNavigating
+                        ? const AppCircularButtonLoading(color: Colors.white)
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.play_arrow_rounded, size: 22),
+                              SizedBox(width: 8),
+                              Text(
+                                'Start Test',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                ),
-              )
-            else if (_isChallengeNotification)
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isNavigating ? null : _handleAction,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(
-                      color: Color(0xFF2563EB),
-                      width: 1.5,
-                    ),
-                    disabledBackgroundColor:
-                        const Color(0xFF2563EB).withValues(alpha: 0.7),
-                    disabledForegroundColor: Colors.white70,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
+                            ],
+                          ),
                   ),
-                  child: _isNavigating
-                      ? const AppCircularButtonLoading(color: Colors.white)
-                      : const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.emoji_events_rounded, size: 20),
-                            SizedBox(width: 8),
-                            Text(
-                              'Open Challenge',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
+                );
+              }
+
+              final extraLinks = visibleLinks
+                  .where((l) => l.isPremiumUpgrade || l.isPilotExam)
+                  .toList();
+
+              if (_isChallengeNotification) {
+                return Column(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: _isNavigating ? null : _handleAction,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2563EB),
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(
+                            color: Color(0xFF2563EB),
+                            width: 1.5,
+                          ),
+                          disabledBackgroundColor:
+                              const Color(0xFF2563EB).withValues(alpha: 0.7),
+                          disabledForegroundColor: Colors.white70,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: _isNavigating
+                            ? const AppCircularButtonLoading(color: Colors.white)
+                            : const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.emoji_events_rounded, size: 20),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Open Challenge',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
-                ),
-              )
-            else if (notification.type == 'payment')
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: _isNavigating ? null : _handleAction,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _isApproved
-                        ? const Color(0xFF10B981)
-                        : _isRejected
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFFF59E0B),
-                    foregroundColor: Colors.white,
-                    side: BorderSide(
-                      color: _isApproved
-                          ? const Color(0xFF10B981)
-                          : _isRejected
-                              ? const Color(0xFFEF4444)
-                              : const Color(0xFFF59E0B),
-                      width: 1.5,
+                      ),
                     ),
-                    disabledBackgroundColor: (_isApproved
-                            ? const Color(0xFF10B981)
-                            : _isRejected
-                                ? const Color(0xFFEF4444)
-                                : const Color(0xFFF59E0B))
-                        .withValues(alpha: 0.7),
-                    disabledForegroundColor: Colors.white70,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  child: _isNavigating
-                      ? const AppCircularButtonLoading(color: Colors.white)
-                      : Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              _isApproved
-                                  ? Icons.bolt_rounded
-                                  : Icons.account_balance_wallet_rounded,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              _isApproved
-                                  ? 'Explore Features'
+                    for (final link in extraLinks) ...[
+                      const SizedBox(height: 10),
+                      _buildActionButton(link, isPrimary: false, dark: dark),
+                    ],
+                  ],
+                );
+              }
+
+              if (notification.type == 'payment') {
+                final effectivelyApproved = _isApproved || isAlreadyPremium;
+                return Column(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: _isNavigating ? null : _handleAction,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: effectivelyApproved
+                              ? const Color(0xFF10B981)
+                              : _isRejected
+                                  ? const Color(0xFFEF4444)
+                                  : const Color(0xFFF59E0B),
+                          foregroundColor: Colors.white,
+                          side: BorderSide(
+                            color: effectivelyApproved
+                                ? const Color(0xFF10B981)
+                                : _isRejected
+                                    ? const Color(0xFFEF4444)
+                                    : const Color(0xFFF59E0B),
+                            width: 1.5,
+                          ),
+                          disabledBackgroundColor: (effectivelyApproved
+                                  ? const Color(0xFF10B981)
                                   : _isRejected
-                                      ? 'Retry Payment'
-                                      : 'Check Status',
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                                      ? const Color(0xFFEF4444)
+                                      : const Color(0xFFF59E0B))
+                              .withValues(alpha: 0.7),
+                          disabledForegroundColor: Colors.white70,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                         ),
-                ),
-              )
-            else if (_actionLinks.isNotEmpty) ...[
-              for (int i = 0; i < _actionLinks.length; i++) ...[
-                if (i > 0) const SizedBox(height: 10),
-                _buildActionButton(
-                  _actionLinks[i],
-                  isPrimary: i == 0,
-                  dark: dark,
-                ),
-              ],
-            ],
-            if ((_isChallengeNotification || notification.type == 'payment') &&
-                _actionLinks
-                    .any((l) => l.isPremiumUpgrade || l.isPilotExam)) ...[
-              for (final link in _actionLinks
-                  .where((l) => l.isPremiumUpgrade || l.isPilotExam)) ...[
-                const SizedBox(height: 10),
-                _buildActionButton(
-                  link,
-                  isPrimary: false,
-                  dark: dark,
-                ),
-              ],
-            ],
+                        child: _isNavigating
+                            ? const AppCircularButtonLoading(color: Colors.white)
+                            : Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    effectivelyApproved
+                                        ? Icons.bolt_rounded
+                                        : Icons.account_balance_wallet_rounded,
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    effectivelyApproved
+                                        ? 'Explore Features'
+                                        : _isRejected
+                                            ? 'Retry Payment'
+                                            : 'Check Status',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                    for (final link in extraLinks) ...[
+                      const SizedBox(height: 10),
+                      _buildActionButton(link, isPrimary: false, dark: dark),
+                    ],
+                  ],
+                );
+              }
+
+              if (visibleLinks.isNotEmpty) {
+                return Column(
+                  children: [
+                    for (int i = 0; i < visibleLinks.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      _buildActionButton(
+                        visibleLinks[i],
+                        isPrimary: i == 0,
+                        dark: dark,
+                      ),
+                    ],
+                  ],
+                );
+              }
+
+              return const SizedBox.shrink();
+            }),
 
             const SizedBox(height: 24),
           ],

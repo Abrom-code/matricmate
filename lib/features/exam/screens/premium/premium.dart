@@ -5,6 +5,8 @@ import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
 import 'package:matricmate/features/exam/controllers/premium_controller.dart';
 import 'package:matricmate/features/exam/screens/premium/contact_admin.dart';
+import 'package:matricmate/features/exam/screens/premium/payment_verify.dart';
+import 'package:matricmate/features/exam/screens/premium/widgets/already_premium_view.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/payment_tile.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/plan_selector.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
@@ -22,6 +24,15 @@ class PremiumScreen extends StatelessWidget {
     final isDark = AppHelperFunctions.isDark(context);
 
     return Obx(() {
+      final user = UserController.instance.user.value;
+      final isAdmin = UserController.instance.isAdmin.value;
+
+      if (isAdmin || user.isActive) {
+        return const AlreadyPremiumView();
+      }
+      if (user.isPending || controller.hasPendingReceipt.value) {
+        return const PaymentVerificationScreen();
+      }
       if (controller.exceededUploadLimit) {
         return const ContactAdminScreen();
       }

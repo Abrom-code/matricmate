@@ -8,6 +8,19 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class PaymentRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
 
+  /// Returns whether the user already has a pending payment receipt awaiting review.
+  Future<bool> hasPendingReceipt(String userId) async {
+    if (userId.isEmpty) return false;
+    final rows = await _supabase
+        .from('payment_receipts')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+        .limit(1)
+        .timeout(AppTimeouts.query);
+    return (rows as List).isNotEmpty;
+  }
+
   /// Returns the number of receipt upload attempts from the users table.
   Future<int> getReceiptCount(String userId) async {
     try {
@@ -129,6 +142,7 @@ class PaymentRepository {
       }).timeout(AppTimeouts.query);
 
       await incrementReceiptUploadCount(userId);
+      await setUserPending(userId);
     } catch (e) {
       throw AppExceptionHandler.handle(e);
     }

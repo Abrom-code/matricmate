@@ -4,7 +4,7 @@ import 'package:matricmate/features/authentication/models/user_model.dart';
 import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/screens/leaderboard_screen.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
-import 'package:matricmate/routes/app_routes.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 
 /// Central access gatekeeper for challenges.
 ///
@@ -50,12 +50,7 @@ class ChallengeAccessHelper {
       return;
     }
 
-    if (user.isPending) {
-      Get.toNamed(Routes.paymentVerification);
-      return;
-    }
-
-    Get.toNamed(Routes.premium);
+    openPremiumSheet(user: user);
   }
 
   /// Opens the [LeaderboardScreen] if the user is a premium subscriber or admin.
@@ -99,20 +94,17 @@ class ChallengeAccessHelper {
 
   /// Navigates to [Routes.premium] or redirects to [Routes.paymentVerification]
   /// if the user already has a pending payment.
-  static void openPremiumSheet({UserModel? user, bool replace = false}) {
-    final effectiveUser = user ??
-        (Get.isRegistered<UserController>()
-            ? UserController.instance.user.value
-            : UserModel.empty());
-    final targetRoute = effectiveUser.isPending
-        ? Routes.paymentVerification
-        : Routes.premium;
-
-    if (replace) {
-      Get.offNamed(targetRoute);
-    } else {
-      Get.toNamed(targetRoute);
-    }
+  /// Does nothing when the user is already active/premium or admin.
+  static void openPremiumSheet({
+    UserModel? user,
+    bool replace = false,
+    bool showAlreadyActiveToast = false,
+  }) {
+    TestAccessHelper.openPremiumRoute(
+      user: user,
+      replace: replace,
+      showAlreadyActiveToast: showAlreadyActiveToast,
+    );
   }
 
   /// Sorts a list of challenges based on user subscription status:

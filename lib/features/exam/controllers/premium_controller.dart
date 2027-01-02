@@ -10,6 +10,7 @@ import 'package:matricmate/features/personalization/controllers/user_controller.
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
 import 'package:matricmate/utils/helpers/snackbar_helper.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:matricmate/utils/network_manager/network_manager.dart';
 import 'package:flutter/material.dart';
@@ -40,6 +41,7 @@ class PremiumController extends GetxController {
   static const int maxUploads = 2;
 
   final receiptCount = 0.obs;
+  final hasPendingReceipt = false.obs;
   bool get exceededUploadLimit =>
       _userController.user.value.exceededUploadLimit ||
       receiptCount.value >= maxUploads;
@@ -64,9 +66,14 @@ class PremiumController extends GetxController {
 
     _fetchReceiptCount();
 
-    // Sync receiptCount whenever user model updates (e.g. Realtime admin reset)
+    // Sync receiptCount and pending status whenever user model updates
     ever(_userController.user, (user) {
       receiptCount.value = user.receiptUploadCount;
+      if (user.isActive || user.isInactive) {
+        hasPendingReceipt.value = false;
+      } else if (user.isPending) {
+        hasPendingReceipt.value = true;
+      }
     });
 
     // Keep selection valid when the methods list changes (Realtime update).
@@ -105,6 +112,16 @@ class PremiumController extends GetxController {
     receiptCount.value = _userController.user.value.receiptUploadCount;
     if (userId.isNotEmpty) {
       receiptCount.value = await _repo.getReceiptCount(userId);
+      try {
+        final pending = await _repo.hasPendingReceipt(userId);
+        hasPendingReceipt.value = pending;
+        if (pending &&
+            !_userController.user.value.isActive &&
+            !_userController.user.value.isPending) {
+          await _repo.setUserPending(userId);
+          await _userController.fetchUserRecord(force: true);
+        }
+      } catch (_) {}
     }
   }
 
@@ -116,6 +133,14 @@ class PremiumController extends GetxController {
   }
 
   Future<void> pickReceipt() async {
+    if (_userController.isAdmin.value || _userController.user.value.isActive) {
+      TestAccessHelper.showSafeInfoToast('Your Premium account is already active!');
+      return;
+    }
+    if (_userController.user.value.isPending || hasPendingReceipt.value) {
+      Get.offNamed(Routes.paymentVerification);
+      return;
+    }
     try {
       final picker = ImagePicker();
       final file = await picker.pickImage(
@@ -133,7 +158,23 @@ class PremiumController extends GetxController {
   }
 
   Future<void> completePayment() async {
+    if (isUploading.value) return;
+
     try {
+      if (_userController.isAdmin.value || _userController.user.value.isActive) {
+        TestAccessHelper.showSafeInfoToast('Your Premium account is already active!');
+        Get.until((route) => route.isFirst);
+        return;
+      }
+
+      if (_userController.user.value.isPending || hasPendingReceipt.value) {
+        Get.offNamed(Routes.paymentVerification);
+        ToastHelper.info(
+          'Your previous receipt is still awaiting verification.',
+        );
+        return;
+      }
+
       if (exceededUploadLimit) {
         Get.offNamed(Routes.contactAdmin);
         return;
@@ -152,7 +193,7 @@ class PremiumController extends GetxController {
         return;
       }
 
-      // Show loading immediately so the button feels responsive.
+      // Show loading immediately so double-taps cannot slip through.
       isUploading.value = true;
 
       final isConnected = await NetworkManager.instance.isConnected();
@@ -174,6 +215,30 @@ class PremiumController extends GetxController {
         return;
       }
 
+      // Re-verify live server state before uploading to Cloudflare R2 so another
+      // device, stale session, or unreviewed pending receipt can never produce
+      // duplicate pending submissions.
+      await _userController.fetchUserRecord(force: true);
+      if (_userController.isAdmin.value || _userController.user.value.isActive) {
+        TestAccessHelper.showSafeInfoToast('Your Premium account is already active!');
+        Get.until((route) => route.isFirst);
+        return;
+      }
+
+      final serverPending = await _repo.hasPendingReceipt(userId);
+      if (_userController.user.value.isPending || serverPending) {
+        hasPendingReceipt.value = true;
+        if (!_userController.user.value.isPending) {
+          await _repo.setUserPending(userId);
+          await _userController.fetchUserRecord(force: true);
+        }
+        Get.offNamed(Routes.paymentVerification);
+        ToastHelper.info(
+          'Your previous receipt is still awaiting verification.',
+        );
+        return;
+      }
+
       final result = await _repo.uploadReceipt(receipt.value!, userId);
 
       final plan = selectedPlan.value;
@@ -190,12 +255,30 @@ class PremiumController extends GetxController {
         amount: price,
       );
 
-      await _repo.setUserPending(userId);
-      await _userController.fetchUserRecord();
+      hasPendingReceipt.value = true;
+      await _userController.fetchUserRecord(force: true);
 
       Get.offNamed(Routes.paymentVerification);
       ToastHelper.success('Payment submitted!');
     } catch (e) {
+      final errLower = e.toString().toLowerCase();
+      if (errLower.contains('pending_receipt_exists') ||
+          errLower.contains('uq_payment_receipts_one_pending_per_user') ||
+          errLower.contains('already exists')) {
+        hasPendingReceipt.value = true;
+        await _userController.fetchUserRecord(force: true).catchError((_) => false);
+        Get.offNamed(Routes.paymentVerification);
+        ToastHelper.info(
+          'You already have a pending receipt waiting for verification.',
+        );
+        return;
+      }
+      if (errLower.contains('already_premium')) {
+        await _userController.fetchUserRecord(force: true).catchError((_) => false);
+        TestAccessHelper.showSafeInfoToast('Your Premium account is already active!');
+        Get.until((route) => route.isFirst);
+        return;
+      }
       AppExceptionHandler.handleResponse(e);
     } finally {
       isUploading.value = false;
@@ -231,6 +314,7 @@ class PremiumController extends GetxController {
       showReceiptError.value = false;
       urlFiledController.clear();
       receiptCount.value = 0;
+      hasPendingReceipt.value = false;
 
       // Close loading dialog before navigation
       AppFullScreenLoader.stopLoading();

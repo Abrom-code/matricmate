@@ -8,6 +8,7 @@ import 'package:matricmate/features/personalization/controllers/user_controller.
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:matricmate/utils/themes/theme_controller.dart';
 
@@ -18,10 +19,12 @@ class AccountSettings extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = AppHelperFunctions.isDark(context);
     final userCtrl = UserController.instance;
-    final needsUpgrade = userCtrl.user.value.needsUpgrade;
-    final isPending = userCtrl.user.value.isPending;
 
     return Obx(() {
+      final user = userCtrl.user.value;
+      final isAdmin = userCtrl.isAdmin.value;
+      final needsUpgrade = !isAdmin && user.needsUpgrade;
+      final isPending = !isAdmin && user.isPending;
       final checking = userCtrl.isCheckingPayment.value;
       final divider = Divider(
         height: 1,
@@ -78,7 +81,7 @@ class AccountSettings extends StatelessWidget {
                     color: AppColors.textSecondary,
                     size: 20,
                   ),
-                  onTap: () => Get.toNamed(Routes.premium),
+                  onTap: () => TestAccessHelper.openPremiumSheet(user: user),
                 );
               }),
               divider,

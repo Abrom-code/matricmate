@@ -4,6 +4,7 @@ import 'package:matricmate/common/widgets/appbar/appbar.dart';
 import 'package:matricmate/common/widgets/dialogs/confirm_dialog_box.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/features/exam/controllers/premium_controller.dart';
+import 'package:matricmate/features/exam/screens/premium/widgets/already_premium_view.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/telegram_chat.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/constants/colors.dart';
@@ -23,7 +24,14 @@ class PaymentVerificationScreen extends StatelessWidget {
     final primaryTextColor = isDark ? AppColors.textWhite : AppColors.textPrimary;
     final secondaryTextColor = isDark ? AppColors.darkGrey : AppColors.textSecondary;
 
-    return Scaffold(
+    return Obx(() {
+      final user = userCtrl.user.value;
+      final isAdmin = userCtrl.isAdmin.value;
+      if (isAdmin || user.isActive) {
+        return const AlreadyPremiumView();
+      }
+
+      return Scaffold(
       appBar: Appbar(
         showBackArrow: true,
         title: Text(
@@ -267,6 +275,7 @@ class PaymentVerificationScreen extends StatelessWidget {
         }),
       ),
     );
+    });
   }
 
   static Widget _timelineStep({

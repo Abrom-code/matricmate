@@ -39,6 +39,20 @@ class TestAccessHelper {
     return userController.user.value.isActive;
   }
 
+  /// Returns whether the currently logged-in user has a pending payment verification.
+  static bool get isCurrentUserPending {
+    if (!Get.isRegistered<UserController>()) return false;
+    return Get.find<UserController>().user.value.isPending;
+  }
+
+  /// Safely displays an informational toast without failing in headless widget tests.
+  static void showSafeInfoToast(String message) {
+    if (Get.testMode) return;
+    try {
+      ToastHelper.info(message);
+    } catch (_) {}
+  }
+
   /// Returns true if a test (Map or TestModel) is free (non-premium).
   static bool isTestFree(dynamic test) {
     if (test == null) return false;
@@ -100,15 +114,55 @@ class TestAccessHelper {
     }
   }
 
-  /// Navigates to [Routes.premium] or redirects to [Routes.paymentVerification]
-  /// if the user already has a pending payment.
-  static void openPremiumSheet({required UserModel user}) {
-    if (user.isPending) {
-      Get.toNamed(Routes.paymentVerification);
-      return;
+  /// Navigates to [route] (defaults to [Routes.premium]) for non-premium users,
+  /// redirects pending users to [Routes.paymentVerification], and blocks navigation
+  /// completely if the user is already active/premium or admin.
+  ///
+  /// Returns `true` if navigation was performed, `false` if blocked.
+  static bool openPremiumRoute({
+    UserModel? user,
+    String route = Routes.premium,
+    dynamic arguments,
+    bool replace = false,
+    bool showAlreadyActiveToast = false,
+  }) {
+    final isAdmin = Get.isRegistered<UserController>() &&
+        Get.find<UserController>().isAdmin.value;
+    final effectiveUser = user ??
+        (Get.isRegistered<UserController>()
+            ? Get.find<UserController>().user.value
+            : null);
+
+    if (isAdmin || (effectiveUser != null && effectiveUser.isActive)) {
+      if (showAlreadyActiveToast) {
+        showSafeInfoToast('Your Premium account is already active!');
+      }
+      return false;
     }
 
-    Get.toNamed(Routes.premium);
+    final targetRoute = (effectiveUser != null && effectiveUser.isPending)
+        ? Routes.paymentVerification
+        : route;
+
+    if (replace) {
+      Get.offNamed(targetRoute, arguments: targetRoute == route ? arguments : null);
+    } else {
+      Get.toNamed(targetRoute, arguments: targetRoute == route ? arguments : null);
+    }
+    return true;
+  }
+
+  /// Navigates to [Routes.premium] or redirects to [Routes.paymentVerification]
+  /// if the user already has a pending payment.
+  /// Does nothing when the user is already active/premium.
+  static void openPremiumSheet({
+    required UserModel user,
+    bool showAlreadyActiveToast = false,
+  }) {
+    openPremiumRoute(
+      user: user,
+      showAlreadyActiveToast: showAlreadyActiveToast,
+    );
   }
 
   /// Sorts a list of tests based on user subscription status:

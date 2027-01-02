@@ -8,7 +8,7 @@ import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/screens/challenge_attempt_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_practice_screen.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
-import 'package:matricmate/routes/app_routes.dart';
+import 'package:matricmate/utils/helpers/challenge_access_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -377,11 +377,7 @@ abstract class ChallengeCardController {
     required Future<void> Function() onOpenCompleted,
   }) {
     if (!canAccess) {
-      if (UserController.instance.user.value.isPending) {
-        Get.toNamed(Routes.paymentVerification);
-        return;
-      }
-      Get.toNamed(Routes.premium);
+      ChallengeAccessHelper.openPremiumSheet();
       return;
     }
 

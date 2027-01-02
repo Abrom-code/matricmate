@@ -4,10 +4,14 @@ import 'package:matricmate/common/widgets/appbar/appbar.dart';
 import 'package:matricmate/common/widgets/loaders/circular_loading.dart';
 import 'package:matricmate/data/services/payment_config_service.dart';
 import 'package:matricmate/features/exam/controllers/premium_controller.dart';
+import 'package:matricmate/features/exam/screens/premium/contact_admin.dart';
+import 'package:matricmate/features/exam/screens/premium/payment_verify.dart';
+import 'package:matricmate/features/exam/screens/premium/widgets/already_premium_view.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/payment_detail.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/payment_tile.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/receipt_container.dart';
 import 'package:matricmate/features/exam/screens/premium/widgets/telegram_chat.dart';
+import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
 
@@ -19,8 +23,22 @@ class PaymentScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = AppHelperFunctions.isDark(context);
     final controller = Get.find<PremiumController>();
+    final userCtrl = UserController.instance;
 
-    return Scaffold(
+    return Obx(() {
+      final user = userCtrl.user.value;
+      final isAdmin = userCtrl.isAdmin.value;
+      if (isAdmin || user.isActive) {
+        return const AlreadyPremiumView();
+      }
+      if (user.isPending || controller.hasPendingReceipt.value) {
+        return const PaymentVerificationScreen();
+      }
+      if (controller.exceededUploadLimit) {
+        return const ContactAdminScreen();
+      }
+
+      return Scaffold(
       appBar: Appbar(
         showBackArrow: true,
         title: Text(
@@ -261,5 +279,6 @@ class PaymentScreen extends StatelessWidget {
         );
       }),
     );
+    });
   }
 }

@@ -15,7 +15,6 @@ import 'package:matricmate/features/challenges/controllers/challenge_archive_con
 import 'package:matricmate/features/challenges/controllers/challenge_card_controller.dart';
 import 'package:matricmate/features/exam/controllers/subjects_controller.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
-import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/app_timeouts.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/exceptions/exception_handler.dart';
@@ -805,11 +804,7 @@ class ChallengeHomeController extends GetxController
 
   Future<void> downloadChallenge(LeaderboardChallengeModel challenge) async {
     if (!canAccess(challenge)) {
-      if (UserController.instance.user.value.isPending) {
-        Get.toNamed(Routes.paymentVerification);
-        return;
-      }
-      Get.toNamed(Routes.premium);
+      ChallengeAccessHelper.openPremiumSheet();
       return;
     }
 

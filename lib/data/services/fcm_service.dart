@@ -19,6 +19,7 @@ import 'package:matricmate/features/notifications/services/notification_navigato
 import 'package:matricmate/features/authentication/models/user_model.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
 import 'package:matricmate/routes/app_routes.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 
 /// Top-level FCM background handler for isolate message processing.
 @pragma('vm:entry-point')
@@ -540,7 +541,13 @@ class FcmService {
     switch (type) {
       case 'payment':
       case 'payment_status':
-        Get.toNamed(Routes.paymentVerification);
+        if (TestAccessHelper.isCurrentUserPremium) {
+          Get.until((route) => route.isFirst);
+        } else {
+          TestAccessHelper.openPremiumRoute(
+            route: Routes.paymentVerification,
+          );
+        }
         break;
       case 'new_content':
       case 'new_test':

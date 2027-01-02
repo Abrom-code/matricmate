@@ -40,6 +40,13 @@ class SupabaseDbExceptions implements Exception {
       if (msg.contains('invalid_or_completed_attempt')) {
         return 'This challenge attempt is already completed or invalid.';
       }
+      if (msg.contains('pending_receipt_exists') ||
+          msg.contains('uq_payment_receipts_one_pending_per_user')) {
+        return 'You already have a pending payment receipt awaiting verification.';
+      }
+      if (msg.contains('already_premium')) {
+        return 'Your Premium subscription is already active.';
+      }
     }
 
     switch (code) {

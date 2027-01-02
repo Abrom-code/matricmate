@@ -8,7 +8,6 @@ import 'package:matricmate/features/challenges/models/challenge_model.dart';
 import 'package:matricmate/features/challenges/screens/challenge_attempt_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_practice_screen.dart';
 import 'package:matricmate/features/personalization/controllers/user_controller.dart';
-import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/challenge_access_helper.dart';
 import 'package:matricmate/utils/helpers/toast_helper.dart';
@@ -253,13 +252,7 @@ class ArchiveChallengeCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      onPressed: () {
-                        if (isPending) {
-                          Get.toNamed(Routes.paymentVerification);
-                        } else {
-                          Get.toNamed(Routes.premium);
-                        }
-                      },
+                      onPressed: () => ChallengeAccessHelper.openPremiumSheet(),
                       icon: Icon(
                         isPending ? Icons.hourglass_top_rounded : Icons.lock,
                         size: 15,
@@ -432,13 +425,7 @@ class ArchiveChallengeCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      onPressed: () {
-                        if (isPending) {
-                          Get.toNamed(Routes.paymentVerification);
-                        } else {
-                          Get.toNamed(Routes.premium);
-                        }
-                      },
+                      onPressed: () => ChallengeAccessHelper.openPremiumSheet(),
                       icon: Icon(
                         isPending ? Icons.hourglass_top_rounded : Icons.lock,
                         size: 15,
@@ -604,13 +591,7 @@ class ArchiveChallengeCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        onPressed: () {
-                          if (isPending) {
-                            Get.toNamed(Routes.paymentVerification);
-                          } else {
-                            Get.toNamed(Routes.premium);
-                          }
-                        },
+                        onPressed: () => ChallengeAccessHelper.openPremiumSheet(),
                         icon: Icon(
                           isPending
                               ? Icons.hourglass_top_rounded

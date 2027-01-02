@@ -17,6 +17,7 @@ import 'package:matricmate/features/personalization/utils/profile_actions_helper
 import 'package:matricmate/routes/app_routes.dart';
 import 'package:matricmate/utils/constants/colors.dart';
 import 'package:matricmate/utils/helpers/helper_functions.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
 
 class SubjectsScreen extends StatefulWidget {
   const SubjectsScreen({super.key});
@@ -161,7 +162,9 @@ class _SubjectsScreenState extends State<SubjectsScreen> with RouteAware {
                     // Shown if inactive/expired; hidden when pending or active (premium).
                     if (needsUpgrade) ...[
                       PremiumBanner(
-                        onTap: () => Get.toNamed(Routes.premium),
+                        onTap: () => TestAccessHelper.openPremiumSheet(
+                          user: user,
+                        ),
                       ),
                       const SizedBox(height: 16),
                     ],

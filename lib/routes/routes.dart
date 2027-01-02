@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:matricmate/features/authentication/screens/loading/loading.dart';
 import 'package:matricmate/bindings/auth/change_password_binding.dart';
@@ -64,6 +65,24 @@ import 'package:matricmate/features/challenges/screens/challenge_detail_screen.d
 import 'package:matricmate/features/challenges/screens/leaderboard_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_archive_screen.dart';
 import 'package:matricmate/features/challenges/screens/challenge_practice_screen.dart';
+import 'package:matricmate/utils/helpers/test_access_helper.dart';
+
+class _PremiumRouteMiddleware extends GetMiddleware {
+  _PremiumRouteMiddleware({this.allowPending = false});
+
+  final bool allowPending;
+
+  @override
+  RouteSettings? redirect(String? route) {
+    if (TestAccessHelper.isCurrentUserPremium) {
+      return const RouteSettings(name: Routes.navigationMenu);
+    }
+    if (!allowPending && TestAccessHelper.isCurrentUserPending) {
+      return const RouteSettings(name: Routes.paymentVerification);
+    }
+    return null;
+  }
+}
 
 class AppRoutes {
   static final pages = [
@@ -214,18 +233,25 @@ class AppRoutes {
       name: Routes.premium,
       page: () => const PremiumScreen(),
       binding: PremiumBinding(),
+      middlewares: [_PremiumRouteMiddleware()],
     ),
     GetPage(
       name: Routes.payment,
       page: () => PaymentScreen(payment: Get.arguments as PaymentConfig),
       binding: PremiumBinding(),
+      middlewares: [_PremiumRouteMiddleware()],
     ),
     GetPage(
       name: Routes.paymentVerification,
       page: () => const PaymentVerificationScreen(),
       binding: PremiumBinding(),
+      middlewares: [_PremiumRouteMiddleware(allowPending: true)],
     ),
-    GetPage(name: Routes.contactAdmin, page: () => const ContactAdminScreen()),
+    GetPage(
+      name: Routes.contactAdmin,
+      page: () => const ContactAdminScreen(),
+      middlewares: [_PremiumRouteMiddleware()],
+    ),
     GetPage(name: Routes.pausedTests, page: () => const PausedTestsScreen()),
     GetPage(
       name: Routes.notifications,
